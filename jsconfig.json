@@ -18,6 +18,7 @@
     "j-copy.js",
     "adaptive.js",
     "intake.js",
+    "photo.js",
     "collab.js",
     "stories.js",
     "api.js",

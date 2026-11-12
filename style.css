@@ -1008,3 +1008,23 @@ button.travelGo.story{font:inherit;font-size:12.5px;font-weight:700;color:var(--
 .storyBarSlot{flex:1 1 auto;min-width:0}.storyBarSlot audio{width:100%;height:40px;display:block}
 @media(max-width:760px){.storyBar{bottom:calc(var(--mobile-actions-height,114px) + 8px)}.storyBarTitle{flex-basis:30%}}
 @media(max-width:700px){#storyDialog{width:100%;max-width:100%;max-height:88dvh;margin:auto 0 0;border-radius:20px 20px 0 0}.storyBody{padding-bottom:calc(20px + env(safe-area-inset-bottom))}}
+
+/* 사진 기록 (2026-11-13) — 찍은 곳 핀은 네모난 미리보기다. 일정의 번호 핀(동그라미)과 모양으로 갈라, 색만으로 구분하지 않는다.
+   파랑(#1f6fd6)은 일자 색(PALETTE)에 없는 색이고 테마와 무관하게 같은 값이다(지도 위에 얹는 것이라 화면 테마를 따르지 않는다). */
+.photoPin{position:relative;width:34px;height:34px;border-radius:8px;border:2.5px solid #1f6fd6;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer}
+.photoPin img{width:100%;height:100%;object-fit:cover;border-radius:5px;display:block;pointer-events:none}
+.photoPin.undated{border-style:dashed}
+.photoPinN{position:absolute;top:-8px;left:-8px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#1f6fd6;color:#fff;font-size:11px;font-weight:700;line-height:14px;text-align:center;border:1.5px solid #fff;box-sizing:border-box}
+.photoLegLine{color:#1f6fd6;font-weight:700;letter-spacing:-2px}
+.photoStrip{display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:6px 0 8px;max-width:230px}
+.photoStrip img{width:52px;height:52px;object-fit:cover;border-radius:6px}
+.photoMore{font-size:.75rem;color:#d5ccbb}
+.photoStatus{min-height:1.3em;margin-top:8px}
+.photoList{border:1px solid var(--border);border-radius:10px;max-height:34dvh;overflow-y:auto;margin-top:8px}
+.photoRow{display:flex;gap:8px;align-items:center;padding:8px 10px;border-top:1px solid var(--border)}
+.photoRow:first-child{border-top:0}
+.photoRowText{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;font-size:13px}
+.photoRowText span{font-size:.75rem;color:var(--muted)}
+.modal label.photoShowRow{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);margin-top:12px}
+.photoPlanBox{margin-top:12px;border-top:1px solid var(--border)}
+.photoPlanRow{display:flex;gap:8px}.photoPlanRow select{flex:1;min-width:0}

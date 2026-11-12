@@ -498,6 +498,13 @@ let engine='google';          // 현재 표시 중인 엔진
 let lastMapView=null, refitT=null;
 // ⚠️ activeDay는 보고 있는 일자 칩이다 — **1부터 센다(0=전체)**. 일자 인덱스(di)로 쓸 때는 `activeDay? activeDay-1 : 0`.
 let activeDay = 0, markers = [], lines = [], ghostStays = [], pickMode = false, sortables = [];
+// 사진 기록(찍은 곳과 지나온 순서) — 여행 문서가 아니라 이 기기의 IndexedDB에 산다. render()가 로드 직후에 읽으므로
+// 여기 위쪽에 둔다(아래에 두면 TDZ로 스크립트가 죽는다 — 실시간 전역과 같은 이유).
+let photoState={tripId:/** @type {string|null} */(null), points:[], trail:{days:[],undated:[],photos:0}, show:true, persisted:true};
+let photoOverlays=[], _phSig='', photoBusy=false, _photoDb=null;
+const PHOTO_DB='tripcanvas_photos', PHOTO_STORE='points';
+const PHOTO_LINE='#1f6fd6';                 // 일자 색(PALETTE)에 없는 파랑 — 일정의 선과 섞여 보이지 않게
+const PHOTO_TRIP_NAME='사진으로 만든 여행';   // 사진에는 여행 이름이 없다 — 사람이 적지 않았을 때의 이름
 
 // 위치 상태는 사람의 말로 — '좌표: 미지정'은 개발자 말투였다(2026-10-03 UX 검토).
 // 날 좌표 대신 주소를 보인다(3차 검토 P2-24) — '(33.4591, 126.9405)'로는 맞는 곳인지 알 수 없다. 주소를 모르면 확인만 말한다.
@@ -995,6 +1002,7 @@ function syncMapTheme(){
   if(!map||typeof google==='undefined'||!google.maps||gmapScheme===googleScheme()) return;
   if(play) stopPlay();   // 재생 표시는 옛 지도에 붙어 있다
   clearOverlays();   // 옛 지도가 살아 있을 때 걷는다
+  clearPhotoOverlays();   // 사진 기록도 옛 지도에 붙어 있다 — 새 지도의 첫 idle 뒤 render()가 다시 얹는다
   _ovSig=null;   // 표시는 바뀐 것이 없어도 새 지도에는 없다 — 다시 얹게 한다
   // 막 만든 지도에 바로 핀을 만들면 Google 안에서 죽는다(E2E — 'reading keys'). 첫 idle까지 지도를 준비 안 됨으로 둔다
   gmapRebuilding=true;
@@ -1034,6 +1042,8 @@ function desiredEngine(){
   const days = activeDay ? [trip().days[activeDay-1]] : trip().days;
   let kr=0,n=0;
   days.forEach(d=> d && d.spots.forEach(s=>{ if(hasLoc(s)){ n++; if(inKorea({lat:+s.lat,lng:+s.lng})) kr++; } }));
+  // 지도에 보이는 사진 기록도 같이 센다 — 장소가 국내뿐이어도 해외에서 찍은 사진이 보이면 카카오는 그곳을 못 그린다
+  photoStopsShown().forEach(s=>{ n++; if(inKorea({lat:s.lat,lng:s.lng})) kr++; });
   return (n>0 && kr===n) ? 'kakao' : 'google';
 }
 function setEngine(e){
@@ -1047,7 +1057,7 @@ function setEngine(e){
 }
 // 현재 보는 범위로 지도 맞춤 — 일자 필터 중이면 그 일자, 아니면 전체
 function fitCurrentView(){
-  if(activeDay){ const d=trip().days[activeDay-1]; if(d){ const pts=d.spots.filter(hasLoc).map(s=>[s.lat,s.lng]); if(pts.length){ fitTo(pts,64,15); return; } } }
+  if(activeDay){ const d=trip().days[activeDay-1]; if(d){ const pts=d.spots.filter(hasLoc).map(s=>[s.lat,s.lng]).concat(photoPts(activeDay)); if(pts.length){ fitTo(pts,64,15); return; } } }
   fitAll();
 }
 // 카카오 커스텀 팝업 (다크 테마, InfoWindow 대체)
@@ -1068,7 +1078,9 @@ const Engines={
     ready(){ return !!map && !gmapRebuilding; },   // 테마로 다시 만든 지도는 첫 idle 전에 핀을 받지 못한다
     // z: 같은 자리에 겹칠 때 위에 올 순서(클수록 위) — 없으면 엔진 기본
     marker(lat,lng,el,onClick,z){
-      const m=new google.maps.marker.AdvancedMarkerElement({map, position:{lat,lng}, content:el, ...(z!=null?{zIndex:z}:{})});
+      // 누를 수 있는 핀은 gmpClickable을 켜야 한다 — 지금의 Google 지도(3.66, weekly)는 'gmp-click' 리스너만으로는 핀을 누를 수 있게
+      // 하지 않아, 누른 것이 핀을 지나 지도로 떨어졌다(일정 핀을 눌렀는데 '장소 추가'·밑에 있는 가게 정보가 열렸다 — 2026-11-13에 발견).
+      const m=new google.maps.marker.AdvancedMarkerElement({map, position:{lat,lng}, content:el, ...(onClick?{gmpClickable:true}:{}), ...(z!=null?{zIndex:z}:{})});
       if(onClick) m.addEventListener('gmp-click',onClick);
       // 다시 만들어 버리는 지도의 핀은 Google이 아직 붙이지 못했을 수 있다 — 떼다 죽어도 버리는 지도라 삼킨다(E2E, 테마 전환 직후)
       return { _m:m, remove(){ try{ m.map=null; }catch(_){ } } };
@@ -2034,6 +2046,7 @@ function overlaySig(t,colors){
 }
 function render(){
   _tzMemo=null;
+  ensurePhotoTrail();   // 여행이 바뀌었으면 그 여행의 사진 기록으로 — 지도 엔진·빈 지도 판정이 이걸 본다
   updateMapEmpty();
   updateSaveState();
   const t = trip(), colors = cityColors();
@@ -2097,6 +2110,7 @@ function render(){
       });
     }
   }
+  if(mapReady) drawPhotoTrail();   // 일정의 핀·선과 따로 그린다(제 서명이 있다) — 일정이 그대로면 일정 쪽은 건드리지 않는다
   renderSidebar(); renderFilter(); renderLegend(); renderMenuBadges(); syncPlayBtn(t);
   if(document.getElementById('mobileCostDialog').open) renderCostDialog();
   document.getElementById('tripSel').innerHTML = viewMode
@@ -2220,7 +2234,7 @@ function refitAfterSheet(){
 function fitEntry(){ fitCurrentView(); }
 function fitAll(){
   const pts=[]; trip().days.forEach(d=>d.spots.forEach(s=>{if(hasLoc(s))pts.push([s.lat,s.lng])}));
-  fitTo(pts,60,15);
+  fitTo(pts.concat(photoPts(0)),60,15);   // 보이는 사진 기록까지 — 일정 밖에서 찍은 곳이 화면 밖에 남지 않게
 }
 // ───────────────── 여행 재생 애니메이션 (재미) ─────────────────
 // 전체 동선을 하나의 좌표열로 펼친 뒤(구간별 실경로 우선, 없으면 직선) 이동수단 아이콘을 따라 이동시킴.
@@ -2554,7 +2568,7 @@ function revealDayCard(di){
 }
 /** 그 날의 좌표 있는 장소가 다 보이게 — 두 컨트롤이 같은 프레이밍을 쓴다. @param {number} di */
 function fitDay(di){
-  fitTo(trip().days[di].spots.filter(hasLoc).map(s=>[s.lat,s.lng]),64,15);
+  fitTo(trip().days[di].spots.filter(hasLoc).map(s=>[s.lat,s.lng]).concat(photoPts(di+1)),64,15);
 }
 /** '오늘' 칩이 이 여행의 날이 아닐 때 하는 말 @param {{phase:string,daysUntil:number}} period */
 function todayChipNote(period){
@@ -2645,6 +2659,7 @@ function renderMenuBadges(){
     el.textContent=String(n); el.hidden=!n;
   };
   put('noteCount', notes); put('candCount', cands);
+  put('photoCount', photoState.trail.photos);   // 올려 둔 사진 수 — 이미 메모리에 있는 것만 센다. 점(볼 것이 남았다)은 켜지 않는다
   const badge=document.getElementById('menuBadge');
   if(badge) badge.hidden=!(notes||cands);
   const more=document.getElementById('moreBtn');
@@ -2664,7 +2679,9 @@ function renderLegend(){
       Object.entries(colors).map(([n,c])=>`<span class="dot" style="background:${c}"></span>${esc(n)}`).join('<br>');
   }
   // '일자 간 이동' 줄은 범례가 길어 굴러도 바닥에 붙어 있다 — 14일 샘플에서 잘려 보이지 않았다(2026-10-03 UX 검토)
-  document.getElementById('legend').innerHTML=body+'<div class="legFoot"><span style="color:var(--meta-warning)">- - -</span> 일자 간 이동</div>';
+  // 사진 기록이 지도에 보일 때만 그 선이 무엇인지 말한다 — 실제로 지나간 길이 아니라 찍은 순서다
+  const photoLeg=photoStopsShown().length? `<br><span class="photoLegLine" aria-hidden="true">━━</span> 사진 찍은 순서` : '';
+  document.getElementById('legend').innerHTML=body+'<div class="legFoot"><span style="color:var(--meta-warning)">- - -</span> 일자 간 이동'+photoLeg+'</div>';
   document.querySelectorAll('#legend .legDay').forEach(el=>{
     el.onclick=()=>{ const i=+el.dataset.di; setDayScope(i+1, ()=>fitDay(i)); };
   });
@@ -5737,7 +5754,10 @@ function joinTokenFromHash(hash){
 // ───────────────── 붙여넣기 초안 (AI on/off) ─────────────────
 const CFG_KEY='tripcanvas_cfg';
 let cfg={aiParse:false, apiKey:'', model:'claude-sonnet-5'};
-function loadCfg(){ try{ Object.assign(cfg, JSON.parse(localStorage.getItem(CFG_KEY))||{}); }catch(e){} }
+function loadCfg(){ try{ Object.assign(cfg, JSON.parse(localStorage.getItem(CFG_KEY))||{}); photoState.show=cfg.photoLayer!==false; }catch(e){} }   // 사진 기록을 지도에 보일지도 여기 산다
+// ⚠️ 위의 시작 묶음(load(); loadCfg(); …)은 이 `let cfg`보다 먼저 돌아 TDZ에 걸리고, 그 오류를 위의 try가 삼킨다 —
+// 그래서 저장해 둔 설정(AI로 읽기·모델·사진 기록 보이기)이 새로고침마다 기본값으로 돌아갔다(2026-11-13에 발견). 선언 뒤에서 한 번 더 읽는다.
+loadCfg();
 function saveCfg(){ localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); }
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
@@ -5947,7 +5967,13 @@ function openPaste(){
   document.getElementById('pasteErr').textContent='';
   // 장소가 하나도 없는 여행에서 열면 기본은 **이 여행을 채우는 것**이다 — 빈 여행 안내의 '가진 일정 붙여넣기'가
   // 여행을 하나 더 만들어, 목록에 빈 여행과 붙여넣은 여행이 따로 남았다(2026-09-27 UX 검토).
-  const sel=document.getElementById('pasteTarget'), cur=trip();
+  syncImportTarget(document.getElementById('pasteTarget'));
+  syncPasteMode();
+  document.getElementById('pasteModalBg').classList.add('show');
+}
+/** '어디에 담을까' 고르기 — 붙여넣기와 사진으로 일정 만들기가 같은 규칙을 쓴다 @param {HTMLSelectElement} sel */
+function syncImportTarget(sel){
+  const cur=trip();
   const empty=!!cur&&!readOnly()&&cur.days.every(d=>!d.spots.length);
   const over=sel.querySelector('option[value="overwrite"]');
   if(over) over.textContent=empty?'이 여행 채우기 (지금 비어 있어요)':'현재 여행 전체 덮어쓰기';
@@ -5955,8 +5981,6 @@ function openPaste(){
   const ro=readOnly();
   sel.querySelectorAll('option[value="append"],option[value="overwrite"]').forEach(o=>{ o.disabled=ro; });
   sel.value=ro?'new':empty?'overwrite':(sel.value==='overwrite'?'new':sel.value||'new');
-  syncPasteMode();
-  document.getElementById('pasteModalBg').classList.add('show');
 }
 function syncPasteMode(){
   const ai=document.getElementById('aiToggle').checked;
@@ -6057,7 +6081,15 @@ function openPastePreview(draft,target,raw){
     geo:{state:hasLoc(item)?'ok':'idle', cands:[], pick:hasLoc(item)?{lat:item.lat,lng:item.lng,name:item.name,addr:''}:null}
   })));
   const kind=pasteKindOf(target), cur=trip();
-  pv={draft,target,kind,raw,rows,seq:0,learnedCity:'',learnedByDay:{},retried:false,fillGaps:true,nameEdited:false};
+  // 사진에서 온 초안(photo.js `buildDraft`)도 같은 미리보기를 지난다 — 확인한 것만 저장된다. 글이 아니라서 원문·'고쳐 쓰기'가 없고,
+  // 위치는 사진의 것이라 이름으로 다시 찾지 않는다(이름은 사람이 적는다).
+  const photo=draft.source==='PHOTO';
+  pv={draft,target,kind,raw,rows,seq:0,learnedCity:'',learnedByDay:{},retried:false,fillGaps:true,nameEdited:false,photo,photoTrip:photo? photoState.tripId : null};
+  document.querySelector('#pastePvBg h2').textContent=photo? '📷 사진으로 읽은 일정' : '📋 이렇게 읽었어요';
+  document.getElementById('pvRawBox').hidden=photo;
+  document.getElementById('pvCancel').textContent=photo? '← 사진으로' : '← 고쳐 쓰기';
+  document.getElementById('pvName').placeholder=photo? PHOTO_TRIP_NAME : '붙여넣은 여행';
+  document.getElementById('pvPhotoNote').hidden=!photo;
   // 채우기·덮어쓰기는 지금 여행의 이름·시작일에서 시작한다 — 비어 있는 칸으로 저장하면 '붙여넣은 여행'이 됐다.
   // 새 여행은 글의 이름, 없으면 글에 적힌 도시·첫 일자 제목으로 제안한다(늘 '붙여넣은 여행'이라 같은 이름이 쌓였다).
   const keep=kind==='fill'||kind==='overwrite';
@@ -6074,6 +6106,7 @@ function openPastePreview(draft,target,raw){
   renderPastePreview();
   document.getElementById('pastePvBg').classList.add('show');
   pvGeocodeAll();
+  if(photo) pvNamePhotoRows();
 }
 
 /** 지금 고른 대로 일자를 놓으면 — 글의 날짜가 건너뛸 때 빈 날을 넣을지(intake `dayLayout`) */
@@ -6181,7 +6214,7 @@ function pvRowEl(row){
   el.appendChild(chk);
 
   const time=document.createElement('div');
-  time.className='pvTime'; time.textContent=row.item.at||'';
+  time.className='pvTime'; time.textContent=row.item.at||row.item.timeLabel||'';   // 사진은 찍은 시각을 보이기만 한다(도착 고정이 아니다)
   el.appendChild(time);
 
   const body=document.createElement('div');
@@ -6189,7 +6222,8 @@ function pvRowEl(row){
   const name=document.createElement('input');
   name.type='text'; name.className='pvName'; name.value=row.name;
   name.setAttribute('aria-label',`Day ${row.di+1} 장소 이름`);   // 이름 없는 칸이었다(2026-10-03 P2-27)
-  name.oninput=()=>{ row.name=name.value.trim(); row.geo={state:'idle',cands:[],pick:null}; pv.retried=false; pvDebounceGeocode(); };
+  // 사진 줄의 위치는 사진의 것이다 — 이름을 고쳐도 그 이름으로 다시 찾지 않는다(찾으면 찍은 자리가 검색 결과의 자리로 바뀐다)
+  name.oninput=()=>{ row.name=name.value.trim(); if(row.item.photo) return; row.geo={state:'idle',cands:[],pick:null}; pv.retried=false; pvDebounceGeocode(); };
   body.appendChild(name);
 
   const meta=document.createElement('div');
@@ -6211,6 +6245,21 @@ function pvRowEl(row){
     sel.onchange=()=>{ row.geo.pick=row.geo.cands[+sel.value]||null; renderPastePreview(); };
     meta.appendChild(sel);
   }
+  // 근처에서 찾은 이름은 제안일 뿐이다 — 눌러야 이름이 된다. 해외는 조회마다 요금이 들어 눌렀을 때만 찾는다
+  if(row.item.photo && row.include){
+    const near=row.near;
+    if(near && near.name && near.name!==row.name){
+      const use=document.createElement('button'); use.type='button'; use.className='btn sm pvNearUse'; use.textContent='이 이름 쓰기';
+      use.setAttribute('aria-label',`${row.name}의 이름을 ${near.name}${TC_ADAPT.josa(near.name,'으로','로')} 바꾸기`);
+      use.onclick=()=>{ row.name=near.name; renderPastePreview(); };
+      meta.appendChild(use);
+    }else if(!near && !row.nearBusy && !inKorea({lat:+row.item.lat,lng:+row.item.lng})){
+      const find=document.createElement('button'); find.type='button'; find.className='btn sm pvNearFind'; find.textContent='근처 이름 찾기';
+      find.setAttribute('aria-label',`${row.name} 근처의 장소 이름 찾기`);
+      find.onclick=()=>pvFindNear(row);
+      meta.appendChild(find);
+    }
+  }
   body.appendChild(meta);
   if(row.item.desc){
     const desc=document.createElement('div');
@@ -6225,6 +6274,16 @@ function pvChip(row){
   const s=document.createElement('span');
   if(!row.include){ s.className='pvChip'; s.textContent='메모로 남김'; return s; }
   if(row.geo.state==='searching'){ s.className='pvChip wait'; s.textContent='찾는 중…'; return s; }
+  if(row.item.photo && row.geo.pick){
+    // 자리는 사진의 것이라 확실하고, 근처에서 찾은 이름은 추측이다 — 둘을 섞어 말하지 않는다
+    const near=row.near, where=(near&&near.city)||'';
+    if(row.nearBusy){ s.className='pvChip wait'; s.textContent='📍 사진 위치 · 근처 이름 찾는 중…'; return s; }
+    const guess=near&&near.name&&near.name!==row.name? ` · 근처: ${near.name.length>20? near.name.slice(0,19)+'…' : near.name}` : '';
+    s.className='pvChip ok'+(guess?' check':'');
+    s.textContent=`📍 사진 위치${where?` · ${where}`:''}${guess}`;
+    if(guess) s.title=`사진을 찍은 자리 근처에서 찾은 이름이에요 — 맞으면 '이 이름 쓰기'를 눌러 주세요`;
+    return s;
+  }
   if(row.geo.pick){
     // 찾은 곳의 **이름**을 보인다 — 도시만 보이면 엉뚱한 가게를 집어도 알 길이 없었다(2026-10-03 P0-1).
     // 적힌 이름 그대로면(좌표를 적어 둔 줄) 도시만 말하고, 적힌 이름과 다른 곳이면 '확인 필요'를 붙인다
@@ -6319,6 +6378,7 @@ document.getElementById('pvName').oninput=()=>{ if(pv){ pv.nameEdited=true; pv.r
 document.querySelectorAll('#pvLayout input[name="pvGap"]').forEach(r=>{ r.onchange=()=>{ if(pv){ pv.fillGaps=r.value==='fill'&&r.checked; renderPastePreview(); } }; });
 // 물러나면 입력 칸으로 돌아간다 — 붙여넣은 글과 고른 대상은 그대로다(Esc도 같다)
 document.getElementById('pvCancel').onclick=()=>{
+  if(pv&&pv.photo){ pv=null; document.getElementById('pastePvBg').classList.remove('show'); openPhotos(); return; }
   const raw=pv? pv.raw : pasteKeep;
   pv=null;
   document.getElementById('pastePvBg').classList.remove('show');
@@ -6376,7 +6436,7 @@ function pvCommit(){
       if(!r.include){ notes.push(`· ${TC_INTAKE.stripDecor(r.item.raw)}`); return; }
       const pick=r.geo.pick;
       spots.push({
-        name:r.name, city:r.item.city||(pick&&pick.city)||'', desc:r.item.desc||'',
+        name:r.name, city:r.item.city||(pick&&pick.city)||(r.near&&r.near.city)||'', desc:r.item.desc||'',
         opt:r.item.opt, stay:r.item.stay, at:r.item.at||undefined,
         stayMin:r.item.stayMin, cost:r.item.cost, cur:r.item.cur||undefined,
         bookUrl:r.item.url||undefined,
@@ -6392,7 +6452,8 @@ function pvCommit(){
   const name=document.getElementById('pvName').value.trim();
   const start=document.getElementById('pvStart').value.trim();
   const parsedDays=normalizeDraftDays(days);
-  const checked=validateTripPayload({name:name||'붙여넣은 여행',start,days:parsedDays});
+  const fromPhoto=!!pv.photo, fallbackName=fromPhoto? PHOTO_TRIP_NAME : '붙여넣은 여행';
+  const checked=validateTripPayload({name:name||fallbackName,start,days:parsedDays});
   if(!checked.ok){ reportOperationalError('paste.invalid',new Error('validation')); toast(checked.error,'#b4342a'); return; }
   const parsed=checked.value;
   if(kind!=='new' && !guardEdit()) return;   // 보기 권한 여행에는 이어붙이기·덮어쓰기를 못 한다
@@ -6406,7 +6467,7 @@ function pvCommit(){
     nextTrip=Object.assign({},cur,{days:parsed.days,name:name||cur.name,start:start||cur.start||''});
   }else{
     // 사람이 고친 이름은 그대로, 제안한 이름·기본 이름은 겹치면 번호를 붙인다
-    const base=name||'붙여넣은 여행';
+    const base=name||fallbackName;
     nextTrip=Object.assign({},parsed,{id:uid(),name:pv.nameEdited&&name? name : distinctTripName(base),start:parsed.start||todayISO()});
   }
   // 기존 여행과 결합한 최종 문서도 다시 검증해 append가 전체 한도를 넘는 경우 부분 적용을 막는다.
@@ -6420,7 +6481,10 @@ function pvCommit(){
   store.activeId=finalTrip.id;
   const placed=parsed.days.reduce((n,d)=>n+d.spots.length,0);
   const noloc=parsed.days.reduce((n,d)=>n+d.spots.filter(sp=>!hasLoc(sp)).length,0);
-  pv=null; pasteKeep='';
+  // 사진으로 새 여행을 만들면 그 사진 기록도 새 여행에서 보인다(올렸던 여행에도 그대로 남는다)
+  if(fromPhoto && kind==='new') carryPhotoTrail(pv.photoTrip, finalTrip.id);
+  const keepPaste=fromPhoto? pasteKeep : '';   // 사진으로 만든 것이 써 두던 붙여넣기 글을 지우지 않는다
+  pv=null; pasteKeep=keepPaste;
   document.getElementById('pastePvBg').classList.remove('show');
   commit(()=>{ activeDay=0; }, {fit:fitEntry});
   const what=kind==='fill'? `${placed}곳을 채웠어요` : kind==='append'? `${parsed.days.length}일을 이어 붙였어요`
@@ -6429,6 +6493,382 @@ function pvCommit(){
   toast(`${what}${noloc?` · ${noloc}곳은 위치 미지정 (카드에서 📍 지정)`:''}`, noloc?'#f4862c':'#3e7a4c',
     kind==='new'? undefined : {label:'되돌리기', fn:()=>undoWith(snap)});
 }
+
+// ───────────────── 사진 기록 (찍은 곳과 지나온 순서) ─────────────────
+// 사진의 메타 정보(EXIF)에서 촬영 시각과 위치만 읽어 지도에 '찍은 곳'과 그 순서를 그린다. 읽기·묶기·초안은 photo.js(순수·테스트 대상)에
+// 있고 여기는 파일 읽기·보관·표시만 한다.
+//  · 사진 원본은 어디로도 보내지 않는다(§유입). 남기는 것은 시각·위치·작은 미리보기뿐이고, 그것도 이 기기의 IndexedDB에만 둔다 —
+//    여행 문서에 넣지 않으므로 동기화·공유 링크·일행에게 가지 않는다(위치가 든 개인 기록이다).
+//  · 일정으로 만드는 것은 붙여넣기와 같은 미리보기를 지난다 — 확인한 것만 저장된다.
+//  · 선은 찍은 곳을 시간순으로 이은 것이다. 실제로 지나간 길이 아니라는 것을 범례와 창이 말한다.
+/** 사진 기록을 붙일 여행 — 받은 사본(#v=)은 내 여행이 아니라 붙이지 않는다 @returns {string|null} */
+function photoTripId(){ const t=viewMode? null : trip(); return (t&&t.id)? String(t.id) : null; }
+
+/** @returns {Promise<IDBDatabase|null>} 못 여는 브라우저(사생활 보호 창 등)는 null — 그때는 메모리에만 둔다 */
+function photoDb(){
+  if(_photoDb) return _photoDb;
+  _photoDb=new Promise(resolve=>{
+    try{
+      if(typeof indexedDB==='undefined' || !indexedDB){ resolve(null); return; }
+      const req=indexedDB.open(PHOTO_DB,1);
+      req.onupgradeneeded=()=>{
+        const db=req.result;
+        if(!db.objectStoreNames.contains(PHOTO_STORE)) db.createObjectStore(PHOTO_STORE,{keyPath:'key'}).createIndex('tripId','tripId');
+      };
+      req.onsuccess=()=>resolve(req.result);
+      req.onerror=()=>{ reportOperationalError('photo.db',req.error); resolve(null); };
+      req.onblocked=()=>resolve(null);
+    }catch(e){ reportOperationalError('photo.db',e); resolve(null); }
+  });
+  return _photoDb;
+}
+/** 한 트랜잭션. 실패는 삼키지 않고 기록하되 화면을 멈추지 않는다 — 기록은 메모리에 남아 있다 @returns {Promise<any>} 실패는 null */
+function photoDbRun(mode, fn){
+  return photoDb().then(db=>{
+    if(!db) return null;
+    return new Promise(resolve=>{
+      try{
+        const tx=db.transaction(PHOTO_STORE,mode), req=fn(tx.objectStore(PHOTO_STORE));
+        tx.oncomplete=()=>resolve(req? req.result : true);
+        tx.onerror=tx.onabort=()=>{ reportOperationalError('photo.tx',tx.error); resolve(null); };
+      }catch(e){ reportOperationalError('photo.tx',e); resolve(null); }
+    });
+  });
+}
+function photoDbLoad(tripId){ return photoDbRun('readonly', s=>s.index('tripId').getAll(tripId)); }
+function photoDbPut(tripId, points){ return photoDbRun('readwrite', s=>{ points.forEach(p=>s.put(Object.assign({}, p, {key:tripId+'|'+p.id, tripId}))); }); }
+function photoDbDelete(tripId, ids){ return photoDbRun('readwrite', s=>{ ids.forEach(id=>s.delete(tripId+'|'+id)); }); }
+
+/** 메모리의 기록을 바꾼다 — 묶음(trail)은 여기서만 다시 만든다 */
+function setPhotoPoints(points){
+  photoState.points=TC_PHOTO.sortPoints(points);
+  photoState.trail=TC_PHOTO.buildTrail(photoState.points);
+  _phSig='';
+}
+/**
+ * 지금 여행의 사진 기록을 메모리에 맞춘다 — 여행이 바뀌면 그 여행의 것을 읽는다. render()가 부른다.
+ * 다 읽으면 다시 그린다(render는 저장하지 않는다 — 그리기만 한다).
+ */
+function ensurePhotoTrail(){
+  const id=photoTripId();
+  if(photoState.tripId===id) return;
+  photoState={tripId:id, points:[], trail:TC_PHOTO.buildTrail([]), show:photoState.show, persisted:true};
+  _phSig='';
+  if(!id) return;
+  photoDbLoad(id).then(rows=>{
+    if(photoState.tripId!==id || !Array.isArray(rows) || !rows.length) return;
+    const have=new Set(photoState.points.map(p=>p.id));
+    const got=rows.map(TC_PHOTO.normalizePoint).filter(p=>p&&!have.has(p.id));   // 저장소의 것도 밖에서 온 것처럼 다시 거른다
+    if(!got.length) return;
+    setPhotoPoints(photoState.points.concat(got));
+    bgRender(render);
+    if(document.getElementById('photoModalBg').classList.contains('show')) renderPhotoPanel();
+  });
+}
+/** 그 범위(0=전체, N=N일차)에 보일 묶음 @param {number} ad */
+function photoScope(ad){
+  const t=trip();
+  return TC_PHOTO.trailInScope(photoState.trail, {start:t&&t.start, dayCount:t? t.days.length : 0, activeDay:ad});
+}
+/** 지금 지도에 보이는 '찍은 곳' — 꺼 두었으면 없다 */
+function photoStopsShown(){
+  if(!photoState.show || !photoState.trail.photos) return [];
+  const s=photoScope(activeDay);
+  return s.days.flatMap(d=>d.stops).concat(s.undated);
+}
+/** 맞춤에 쓸 점들 [[lat,lng],…] @param {number} ad 0=전체, N=N일차 */
+function photoPts(ad){
+  if(!photoState.show || !photoState.trail.photos) return [];
+  const s=photoScope(ad);
+  return s.days.flatMap(d=>d.stops).concat(s.undated).map(p=>[p.lat,p.lng]);
+}
+function photoKm(km){ return km<10? `${km.toFixed(1)}km` : fmtKm(km); }
+
+function clearPhotoOverlays(){
+  photoOverlays.forEach(o=>o.h.remove()); photoOverlays=[];
+  _phSig='';
+}
+/** 사진 기록을 지도에 얹는다 — 날마다 찍은 순서대로 가는 선 하나, 찍은 곳마다 미리보기 핀 하나. 같은 입력이면 다시 만들지 않는다 */
+function drawPhotoTrail(){
+  if(!ME().ready()) return;
+  const scope=photoState.show? photoScope(activeDay) : {days:[],undated:[]};
+  const sig=[engine, activeDay, photoState.tripId, photoState.show?1:0, scope.undated.map(s=>s.id).join(','),
+    ...scope.days.map(d=>d.date+':'+d.stops.map(s=>s.id+'/'+s.count).join(','))].join('|');
+  if(sig===_phSig) return;
+  clearPhotoOverlays();
+  _phSig=sig;
+  scope.days.forEach(d=>{
+    if(d.stops.length>1) photoOverlays.push({h:ME().polyline(d.stops.map(s=>({lat:s.lat,lng:s.lng})), {color:PHOTO_LINE, opacity:.9, weight:2})});
+    d.stops.forEach((s,i)=>addPhotoPin(s, i+1));
+  });
+  scope.undated.forEach(s=>addPhotoPin(s, 0));
+}
+/** '10/25 (일) 10:12–10:40 · 사진 5장' @param {any} stop */
+function photoStopLabel(stop){
+  const when=[stop.date? mdLabel(stop.date) : '', TC_PHOTO.timeSpanLabel(stop)].filter(Boolean).join(' ');
+  return `${when||'찍은 시각 없음'} · 사진 ${stop.count}장`;
+}
+/** 찍은 곳 핀 — 일정의 번호 핀(동그라미)과 헷갈리지 않게 네모난 미리보기다. 번호는 그 날 찍은 순서 */
+function addPhotoPin(stop, order){
+  const el=document.createElement('div');
+  el.className='photoPin'+(order? '' : ' undated');
+  if(stop.thumb){ const img=document.createElement('img'); img.src=stop.thumb; img.alt=''; img.draggable=false; el.appendChild(img); }
+  else el.appendChild(document.createTextNode('📷'));
+  if(order){ const n=document.createElement('span'); n.className='photoPinN'; n.textContent=String(order); el.appendChild(n); }
+  el.title=photoStopLabel(stop);
+  /** @type {any} */ let h=null;
+  h=ME().marker(stop.lat, stop.lng, el, ()=>openPhotoStop(stop, h), 0);   // 일정 핀(1 이상)보다 아래
+  photoOverlays.push({h});
+}
+/** 찍은 곳을 누르면 — 언제·몇 장인지와 미리보기, 그리고 기록에서 빼는 길 */
+function openPhotoStop(stop, handle){
+  const ids=new Set(stop.ids);
+  const thumbs=photoState.points.filter(p=>ids.has(p.id)&&p.thumb).slice(0,6)
+    .map(p=>`<img src="${escAttr(p.thumb)}" alt="">`).join('');
+  const more=stop.count>6? `<span class="photoMore">외 ${stop.count-6}장</span>` : '';
+  const html=`<h3>📷 ${esc(photoStopLabel(stop))}</h3>`
+    +(thumbs? `<div class="photoStrip">${thumbs}${more}</div>` : '')
+    +`<button type="button" class="btn sm" onclick="removePhotoStop('${escAttr(stop.id)}')">기록에서 빼기</button>`;
+  panToVisible(stop.lat, stop.lng);   // 가장자리의 핀은 말풍선이 지도 밖으로 잘린다 — 보이는 곳 가운데로 데려온 뒤 연다
+  ME().openPopup(html, stop.lat, stop.lng, handle);
+}
+/** 찍은 곳 하나를 기록에서 뺀다 — 일정은 건드리지 않는다. 토스트로 되돌린다 @param {string} stopId */
+function removePhotoStop(stopId){
+  const all=photoState.trail.days.flatMap(d=>d.stops).concat(photoState.trail.undated);
+  const stop=all.find(s=>s.id===stopId); if(!stop) return;
+  ME().closePopup();
+  dropPhotoPoints(stop.ids, `사진 ${stop.count}장을 기록에서 뺐어요`);
+}
+/** @param {string[]} idList @param {string} msg */
+function dropPhotoPoints(idList, msg){
+  const tripId=photoState.tripId, ids=new Set(idList);
+  const gone=photoState.points.filter(p=>ids.has(p.id));
+  if(!tripId || !gone.length) return;
+  setPhotoPoints(photoState.points.filter(p=>!ids.has(p.id)));
+  photoDbDelete(tripId, gone.map(p=>p.id));
+  render();
+  if(document.getElementById('photoModalBg').classList.contains('show')) renderPhotoPanel('');
+  toast(msg, '#4f4740', {label:'되돌리기', fn:()=>{
+    if(photoState.tripId!==tripId) return;   // 그 사이 다른 여행으로 갔다 — 그 여행의 기록에 섞지 않는다
+    const have=new Set(photoState.points.map(p=>p.id));
+    const back=gone.filter(p=>!have.has(p.id));
+    setPhotoPoints(photoState.points.concat(back));
+    photoDbPut(tripId, back);
+    render();
+    if(document.getElementById('photoModalBg').classList.contains('show')) renderPhotoPanel('');
+  }});
+}
+
+/** @param {Blob} blob @returns {Promise<ArrayBuffer>} */
+function blobBytes(blob){
+  if(typeof blob.arrayBuffer==='function') return blob.arrayBuffer();
+  return new Promise((resolve,reject)=>{
+    const r=new FileReader();
+    r.onload=()=>resolve(/** @type {ArrayBuffer} */(r.result)); r.onerror=()=>reject(r.error);
+    r.readAsArrayBuffer(blob);
+  });
+}
+/**
+ * 지도 핀에 쓸 작은 미리보기(긴 변 96px JPEG). 캔버스로 다시 그리므로 원본의 메타 정보는 따라오지 않는다.
+ * 브라우저가 못 그리는 형식(크롬의 HEIC 등)은 빈 문자열 — 핀은 📷로 남는다.
+ * @param {Blob} file @returns {Promise<string>}
+ */
+function photoThumb(file){
+  return new Promise(resolve=>{
+    let url='', timer=null, settled=false;
+    const done=(/** @type {string} */v)=>{ if(settled) return; settled=true; clearTimeout(timer); if(url){ try{ URL.revokeObjectURL(url); }catch(_){ } } resolve(v); };
+    try{
+      if(typeof URL==='undefined' || typeof URL.createObjectURL!=='function'){ resolve(''); return; }
+      url=URL.createObjectURL(file);
+      const img=new Image();
+      timer=setTimeout(()=>done(''), 8000);
+      img.onload=()=>{
+        try{
+          const w=img.naturalWidth, h=img.naturalHeight, k=Math.min(1, 96/Math.max(w,h,1));
+          const c=document.createElement('canvas'); c.width=Math.max(1,Math.round(w*k)); c.height=Math.max(1,Math.round(h*k));
+          const g=c.getContext('2d'); if(!g){ done(''); return; }
+          g.drawImage(img,0,0,c.width,c.height);
+          done(c.toDataURL('image/jpeg',.72));
+        }catch(e){ done(''); }
+      };
+      img.onerror=()=>done('');
+      img.src=url;
+    }catch(e){ done(''); }
+  });
+}
+
+/**
+ * 고른 사진들을 읽어 기록에 더한다. 한 장씩 차례로 — 큰 사진 수십 장을 한꺼번에 풀면 폰이 버틴다고 장담 못 한다.
+ * 위치가 없는 사진은 버리지 않고 **몇 장이었는지 말한다**(지도에 올릴 수가 없을 뿐이다).
+ * @param {ArrayLike<File>} fileList
+ */
+async function importPhotoFiles(fileList){
+  const files=Array.from(fileList||[]), tripId=photoTripId();
+  if(!files.length || !tripId || photoBusy) return;
+  ensurePhotoTrail();
+  photoBusy=true; renderPhotoPanel();
+  const status=document.getElementById('photoStatus');
+  const have=new Set(photoState.points.map(p=>p.id)), added=[];
+  let noLoc=0, dup=0, over=0;
+  try{
+    for(let i=0;i<files.length;i++){
+      const f=files[i];
+      status.textContent=`사진 읽는 중… (${i+1}/${files.length})`;
+      let info=null;
+      try{
+        const part=TC_PHOTO.headOnly(f.name,f.type)? f.slice(0, TC_PHOTO.PHOTO_CFG.headBytes) : f;   // JPEG는 앞부분만
+        info=TC_PHOTO.readExif(await blobBytes(part));
+      }catch(e){ reportOperationalError('photo.read',e); }
+      if(photoState.tripId!==tripId) return;   // 읽는 사이 다른 여행으로 갔다 — 그 여행에 붙이지 않는다
+      if(!info || info.lat==null || info.lng==null){ noLoc++; continue; }
+      const id=TC_PHOTO.pointId({name:f.name, size:f.size, takenAt:info.takenAt, lat:info.lat, lng:info.lng});
+      if(have.has(id)){ dup++; continue; }
+      if(have.size>=TC_PHOTO.PHOTO_CFG.maxPoints){ over++; continue; }
+      const point=TC_PHOTO.normalizePoint({id, name:f.name, lat:info.lat, lng:info.lng, takenAt:info.takenAt, offsetMin:info.offsetMin, thumb:await photoThumb(f)});
+      if(photoState.tripId!==tripId) return;
+      if(point){ have.add(id); added.push(point); }
+    }
+    if(added.length){
+      setPhotoPoints(photoState.points.concat(added));
+      photoState.persisted=!!(await photoDbPut(tripId, added));
+      setPhotoLayer(true);
+      render();
+      fitTo(photoPts(activeDay).length? photoPts(activeDay) : photoPts(0), 64, 15);
+    }
+  }finally{
+    photoBusy=false;
+    if(photoState.tripId===tripId) renderPhotoPanel(photoImportText(files.length, added.length, noLoc, dup, over));
+  }
+}
+/** 올린 결과 한 문장 — 못 올린 것을 숨기지 않는다 */
+function photoImportText(total, added, noLoc, dup, over){
+  const parts=[added? `${total}장 중 ${added}장을 지도에 올렸어요` : `지도에 올릴 수 있는 사진이 없었어요 (${total}장)`];
+  if(noLoc) parts.push(`${noLoc}장은 위치 정보가 없어요`);
+  if(dup) parts.push(`${dup}장은 이미 올린 사진이에요`);
+  if(over) parts.push(`${over}장은 한 여행에 담을 수 있는 수(${TC_PHOTO.PHOTO_CFG.maxPoints}장)를 넘었어요`);
+  const tip=noLoc&&!added? ' — 메신저로 받은 사진·화면 캡처에는 위치가 없어요. 폰의 사진 앱에서 고르거나 원본 파일로 올려 보세요.' : '';
+  return parts.join(' · ')+tip;
+}
+/** 지도에 사진 기록을 보일지 — 고른 것은 이 기기에 남는다(tripcanvas_cfg) @param {boolean} on */
+function setPhotoLayer(on){
+  if(photoState.show===!!on) return;
+  photoState.show=!!on; cfg.photoLayer=!!on; saveCfg();
+  _phSig='';
+}
+
+function openPhotos(){
+  document.getElementById('hdrMenu').classList.remove('open');
+  if(viewMode){ toast("받은 사본에는 사진을 올릴 수 없어요 — '내 여행으로 저장'한 뒤에 올려 주세요",'#4f4740'); return; }
+  ensurePhotoTrail();
+  syncImportTarget(/** @type {HTMLSelectElement} */(document.getElementById('photoTarget')));
+  renderPhotoPanel('');
+  document.getElementById('photoModalBg').classList.add('show');
+}
+/** @param {string} [note] 상태 줄에 말할 것 — 주지 않으면 지금 것을 둔다 */
+function renderPhotoPanel(note){
+  const t=trip(), sum=TC_PHOTO.trailSummary(photoState.trail, t.start, t.days.length);
+  if(note!=null) document.getElementById('photoStatus').textContent=note;
+  const list=document.getElementById('photoList'); list.innerHTML='';
+  sum.rows.forEach(r=>{
+    const row=document.createElement('div'); row.className='photoRow';
+    const text=document.createElement('div'); text.className='photoRowText';
+    const head=document.createElement('b');
+    head.textContent=mdLabel(r.date)+(r.dayIndex>=0? ` · Day ${r.dayIndex+1}` : (t.start? ' · 여행 기간 밖' : ''));
+    const sub=document.createElement('span');
+    sub.textContent=`찍은 곳 ${r.stops} · 사진 ${r.photos}장`+(r.stops>1? ` · 이은 거리 약 ${photoKm(r.km)}` : '');
+    text.append(head, sub);
+    const go=document.createElement('button'); go.type='button'; go.className='btn sm'; go.textContent='지도에서 보기';
+    go.setAttribute('aria-label',`${mdLabel(r.date)} 사진 지도에서 보기`);
+    go.onclick=()=>showPhotoDay(r.date, r.dayIndex);
+    row.append(text, go); list.appendChild(row);
+  });
+  list.hidden=!sum.rows.length;
+  const notes=[];
+  if(sum.outside) notes.push(`여행 기간 밖에 찍은 사진 ${sum.outside}장은 '전체'에서만 보여요.`);
+  if(sum.undated) notes.push(`찍은 시각이 없는 사진 ${sum.undated}장은 점으로만 보여요 — 순서를 몰라 선에 잇지 않아요.`);
+  if(sum.photos && !photoState.persisted) notes.push('이 브라우저는 기록을 보관하지 못해요 — 창을 닫으면 사라져요.');
+  const notesEl=document.getElementById('photoNotes'); notesEl.textContent=notes.join(' '); notesEl.hidden=!notes.length;
+  document.getElementById('photoHave').hidden=!sum.photos;
+  /** @type {HTMLInputElement} */(document.getElementById('photoShow')).checked=photoState.show;
+  document.getElementById('photoPlanBox').hidden=!sum.rows.length;   // 일정으로 만들 것은 시각과 위치가 다 있는 사진이다
+  const pick=/** @type {HTMLButtonElement} */(document.getElementById('photoPick'));
+  pick.textContent=sum.photos? '사진 더 올리기' : '사진 고르기'; pick.disabled=photoBusy;
+  /** @type {HTMLButtonElement} */(document.getElementById('photoToPlan')).disabled=photoBusy;
+  const clear=/** @type {HTMLButtonElement} */(document.getElementById('photoClear'));
+  clear.disabled=photoBusy; clear.hidden=!sum.photos;
+}
+/** 그 날 찍은 곳으로 지도를 옮긴다 — 여행의 날이면 그 날 범위로, 기간 밖이면 '전체'에서 @param {string} date @param {number} di */
+function showPhotoDay(date, di){
+  document.getElementById('photoModalBg').classList.remove('show');
+  setPhotoLayer(true);
+  const day=photoState.trail.days.find(d=>d.date===date);
+  const pts=day? day.stops.map(s=>[s.lat,s.lng]) : [];
+  setDayScope(di>=0? di+1 : 0, ()=>fitTo(pts,64,15));
+}
+/** 찍은 곳으로 일정 초안을 만들어 미리보기로 넘긴다 — 여기서는 아무것도 저장하지 않는다 */
+function photoToPlan(){
+  const draft=TC_PHOTO.buildDraft(photoState.trail);
+  if(!draft.days.length){ renderPhotoPanel('일정으로 만들려면 찍은 시각과 위치가 둘 다 있는 사진이 필요해요'); return; }
+  const target=/** @type {HTMLSelectElement} */(document.getElementById('photoTarget')).value;
+  document.getElementById('photoModalBg').classList.remove('show');
+  openPastePreview(draft, target, '');
+}
+/**
+ * 사진으로 새 여행을 만들면 그 기록을 새 여행에도 둔다 — 만든 여행을 열었는데 사진이 없으면 방금 본 것이 사라진 것이다.
+ * 올렸던 여행의 기록은 그대로 둔다(옮기지 않고 한 벌 더). commit()의 render가 새 여행 id로 저장소를 다시 읽기 전에 메모리를 맞춘다.
+ * @param {string|null} fromId @param {string} toId
+ */
+function carryPhotoTrail(fromId, toId){
+  if(!fromId || !toId || fromId===toId || photoState.tripId!==fromId || !photoState.points.length) return;
+  const points=photoState.points.slice();
+  photoState={tripId:toId, points:[], trail:TC_PHOTO.buildTrail([]), show:photoState.show, persisted:photoState.persisted};
+  setPhotoPoints(points);
+  photoDbPut(toId, points);
+}
+/** 미리보기의 사진 줄에 근처 이름을 찾아 준다 — 국내만 저절로(카카오는 조회 요금이 없다). 해외는 줄의 버튼을 눌렀을 때만 */
+async function pvNamePhotoRows(){
+  const session=pv;
+  for(const row of session.rows){
+    if(pv!==session) return;   // 그 사이 창이 닫혔다
+    if(!row.item.photo || !row.include || row.near || !inKorea({lat:+row.item.lat,lng:+row.item.lng})) continue;
+    await pvFindNear(row);
+  }
+}
+/** 한 줄의 근처 이름·도시 — **제안일 뿐이다.** 이름은 사람이 '이 이름 쓰기'를 눌러야 바뀌고, 도시만 그대로 쓴다 @param {any} row */
+async function pvFindNear(row){
+  const session=pv; if(!session || row.nearBusy) return;
+  row.nearBusy=true; renderPastePreview();
+  let got={};
+  try{ got=(await reverseSpot(+row.item.lat, +row.item.lng))||{}; }catch(e){ reportOperationalError('photo.near',e); }
+  row.nearBusy=false;
+  if(pv!==session) return;
+  const city=got.city? tripCityFor(got.city, {lat:+row.item.lat,lng:+row.item.lng}) : '';
+  row.near={name:got.name||'', city:city||''};
+  renderPastePreview();
+}
+/**
+ * 이 기기에 더는 없는 여행의 사진 기록을 치운다. 여행을 지우는 그 자리에서는 못 지운다(되돌리기가 있다) — 그래서 **다음에 앱을 열 때**
+ * 이 기기의 여행 목록에 없는 것만 지운다. 위치가 든 기록이 지운 여행 뒤에 남지 않게 하려는 것이다. 로그아웃은 여행을 지우지 않아 해당이 없다.
+ */
+function purgeOrphanPhotos(){
+  const alive=new Set(store.trips.map(t=>String(t.id)));
+  return photoDbRun('readwrite', s=>{
+    const walk=s.index('tripId').openCursor();
+    walk.onsuccess=()=>{ const c=walk.result; if(!c) return; if(!alive.has(String(c.key))) c.delete(); c.continue(); };
+  });
+}
+purgeOrphanPhotos();
+document.getElementById('photoMenuBtn').onclick=openPhotos;
+document.getElementById('photoPick').onclick=()=>document.getElementById('photoFile').click();
+document.getElementById('photoFile').onchange=e=>{
+  const input=/** @type {HTMLInputElement} */(e.target), files=Array.from(input.files||[]);
+  input.value='';   // 같은 사진을 다시 골라도 change가 나게
+  importPhotoFiles(files);
+};
+document.getElementById('photoShow').onchange=e=>{ setPhotoLayer(/** @type {HTMLInputElement} */(e.target).checked); render(); };
+document.getElementById('photoToPlan').onclick=photoToPlan;
+document.getElementById('photoClear').onclick=()=>dropPhotoPoints(photoState.points.map(p=>p.id), `사진 기록 ${photoState.points.length}장을 지웠어요`);
+document.getElementById('photoClose').onclick=()=>document.getElementById('photoModalBg').classList.remove('show');
 
 // ───────────────── Adaptive Travel OS (상태 → 제안 → 반영) ─────────────────
 // 일정 추천·일정 재구성·가격 절약이 모두 같은 패턴을 쓴다: 현재 상태를 계산 → 제안을 만들고 →
@@ -8839,7 +9279,7 @@ function firstUnlocatedSpot(){
 }
 function updateMapEmpty(){
   const panel=document.getElementById('mapEmpty'); if(!panel) return;
-  const empty=!trip().days.some(day=>day.spots.some(hasLoc)) && !pickMode;
+  const empty=!trip().days.some(day=>day.spots.some(hasLoc)) && !pickMode && !photoStopsShown().length;   // 사진 기록만 있어도 지도는 보인다
   panel.hidden=!empty;
   for(const id of ['map','kmap']) document.getElementById(id).inert=empty;
   const btn=document.getElementById('mapEmptySearch');

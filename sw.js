@@ -1,5 +1,5 @@
 // Trip Canvas Service Worker
-const VER = 'tc-v293';
+const VER = 'tc-v294';
 const SHELL_CACHE = VER + '-shell';
 // With J 이야기 — 사람이 듣거나 '오프라인 저장'을 눌러 페이지가 직접 담는 음성 캐시. 앱 버전이 바뀌어도 지우지 않는다
 // (25MB를 버전마다 다시 받게 된다). 이름은 app.js의 STORY_CACHE와 같아야 한다 — test/sw.test.js가 대조한다.
@@ -11,7 +11,7 @@ const STORY_CACHE = 'withj-stories-v1';
 // index.html에 스크립트·스타일을 더하면 여기에도 더한다 — test/sw.test.js가 대조한다.
 const VERSIONED = [
   'style.css', 'lib.js', 'sync.js', 'routing.js', 'price.js', 'j-copy.js', 'adaptive.js',
-  'intake.js', 'collab.js', 'stories.js', 'api.js', 'auth.js', 'app.js'
+  'intake.js', 'photo.js', 'collab.js', 'stories.js', 'api.js', 'auth.js', 'app.js'
 ];
 
 const SHELL = [

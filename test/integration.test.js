@@ -39,6 +39,7 @@ function boot(url = 'http://localhost/', storage = {}) {
   inject('j-copy.js');
   inject('adaptive.js');
   inject('intake.js');
+  inject('photo.js');
   inject('collab.js');
   inject('stories.js');
   inject('api.js');
@@ -7567,7 +7568,7 @@ function bootSharedLink(trip, storage = {}) {
   window.HTMLDialogElement.prototype.close = function () { this.open = false; };
   window.TextEncoder = TextEncoder;
   window.LZString = { compressToEncodedURIComponent: (x) => encodeURIComponent(x), decompressFromEncodedURIComponent: (x) => decodeURIComponent(x) };
-  for (const file of ['lib.js', 'sync.js', 'routing.js', 'price.js', 'j-copy.js', 'adaptive.js', 'intake.js', 'collab.js', 'stories.js', 'api.js', 'auth.js', 'app.js']) {
+  for (const file of ['lib.js', 'sync.js', 'routing.js', 'price.js', 'j-copy.js', 'adaptive.js', 'intake.js', 'photo.js', 'collab.js', 'stories.js', 'api.js', 'auth.js', 'app.js']) {
     const s = window.document.createElement('script');
     s.textContent = fs.readFileSync(path.join(root, file), 'utf8');
     window.document.body.appendChild(s);
@@ -9168,4 +9169,189 @@ test('With J 이야기: 카탈로그가 없거나 비어 있으면 아무 버튼
     w.eval(`storyCatalog=TC_STORIES.normalizeCatalog({places:[]}); render();`);
     assert.equal(w.document.querySelectorAll('.story').length, 0);
   } finally { w.close(); }
+});
+
+// ── 사진 기록 (photo.js · 2026-11-13) ──
+// 사진의 촬영 시각·위치로 찍은 곳과 순서를 지도에 그리고, 원하면 일정 초안으로 만든다. 원본은 어디로도 가지 않는다.
+const PHOTO_FIX = require('./photo-fixture.js');
+/** 창 안의 File로 — EXIF가 든 JPEG 한 장 */
+const photoFile = (w, name, spec) => new w.File([PHOTO_FIX.jpeg(spec)], name, { type: 'image/jpeg' });
+const JEJU = [
+  ['a1.jpg', { lat: 33.4586, lng: 126.9425, original: '2026:08:01 09:00:00' }],
+  ['a2.jpg', { lat: 33.4588, lng: 126.9426, original: '2026:08:01 09:40:00' }],
+  ['b1.jpg', { lat: 33.4996, lng: 126.5312, original: '2026:08:01 13:00:00' }],
+  ['c1.jpg', { lat: 33.2541, lng: 126.5600, original: '2026:08:02 10:00:00' }]
+];
+const emptyTrip = (w, start = '2026-08-01') =>
+  w.eval(`store.trips.push({id:'__ph__',name:'제주',start:'${start}',days:[{title:'',drive:'',note:'',mode:'car',spots:[]},{title:'',drive:'',note:'',mode:'car',spots:[]}]}); store.activeId='__ph__'; activeDay=0; render();`);
+
+test('사진 기록: 올린 사진은 찍은 곳으로 묶여 요약·빈 지도·지도 엔진·메뉴에 반영되고, 못 올린 사진을 숨기지 않는다', { skip: noJsdom }, async () => {
+  const w = boot();
+  try {
+    emptyTrip(w);
+    assert.equal(w.document.getElementById('mapEmpty').hidden, false, '장소도 사진도 없으면 빈 지도 안내다');
+    w.eval('openPhotos()');
+    assert.ok(w.document.getElementById('photoModalBg').classList.contains('show'));
+    assert.equal(w.document.getElementById('photoHave').hidden, true);
+    const files = JEJU.map(([n, s]) => photoFile(w, n, s));
+    files.push(photoFile(w, 'noloc.jpg', { original: '2026:08:01 12:00:00' }));
+    files.push(new w.File([new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])], 'shot.png', { type: 'image/png' }));
+    await w.importPhotoFiles(files);
+    assert.equal(w.eval('photoState.points.length'), 4);
+    assert.match(w.document.getElementById('photoStatus').textContent, /6장 중 4장을 지도에 올렸어요 · 2장은 위치 정보가 없어요/);
+    const rows = [...w.document.querySelectorAll('#photoList .photoRow')].map(r => r.querySelector('.photoRowText').textContent);
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /8\/1 \(토\) · Day 1찍은 곳 2 · 사진 3장 · 이은 거리 약 \d+km/);
+    assert.match(rows[1], /8\/2 \(일\) · Day 2찍은 곳 1 · 사진 1장$/);
+    assert.equal(w.document.getElementById('photoHave').hidden, false);
+    assert.equal(w.document.getElementById('photoPick').textContent, '사진 더 올리기');
+    assert.equal(w.eval('photoStopsShown().length'), 3);
+    assert.equal(w.document.getElementById('mapEmpty').hidden, true, '사진 기록만 있어도 지도는 보인다');
+    assert.equal(w.eval('desiredEngine()'), 'kakao', '국내에서 찍은 사진뿐이면 국내 지도다');
+    assert.equal(w.document.getElementById('photoCount').textContent, '4');
+    assert.match(w.document.getElementById('legend').textContent, /사진 찍은 순서/);
+    assert.equal(w.eval('trip().days.reduce((n,d)=>n+d.spots.length,0)'), 0, '사진을 올려도 일정은 그대로다');
+    assert.equal(w.eval('JSON.stringify(store).includes("33.4586")'), false, '사진 기록은 여행 문서에 들어가지 않는다');
+    // 같은 사진을 다시 올리면 늘지 않는다
+    await w.importPhotoFiles([photoFile(w, JEJU[0][0], JEJU[0][1])]);
+    assert.equal(w.eval('photoState.points.length'), 4);
+    assert.match(w.document.getElementById('photoStatus').textContent, /지도에 올릴 수 있는 사진이 없었어요 \(1장\) · 1장은 이미 올린 사진이에요/);
+    // N일차는 그 날 찍은 것만
+    w.eval('setDayScope(2, ()=>{})');
+    assert.equal(w.eval('photoStopsShown().length'), 1);
+    assert.deepEqual(JSON.parse(w.eval('JSON.stringify(photoPts(1))')).length, 2);
+    // 끄면 지도에서 빠진다
+    w.eval('setDayScope(0, ()=>{})');
+    const show = w.document.getElementById('photoShow');
+    show.checked = false; show.dispatchEvent(new w.Event('change'));
+    assert.equal(w.eval('photoStopsShown().length'), 0);
+    assert.equal(w.document.getElementById('mapEmpty').hidden, false);
+    assert.equal(JSON.parse(w.localStorage.getItem('tripcanvas_cfg')).photoLayer, false, '고른 것은 이 기기에 남는다');
+  } finally { w.close(); }
+});
+
+test('사진 기록: 위치가 하나도 없으면 왜인지 말하고, 해외 사진이 보이면 해외 지도다', { skip: noJsdom }, async () => {
+  const w = boot();
+  try {
+    emptyTrip(w);
+    w.eval('openPhotos()');
+    await w.importPhotoFiles([photoFile(w, 'k.jpg', { original: '2026:08:01 12:00:00' })]);
+    assert.match(w.document.getElementById('photoStatus').textContent, /메신저로 받은 사진·화면 캡처에는 위치가 없어요/);
+    assert.equal(w.eval('photoState.points.length'), 0);
+    await w.importPhotoFiles([photoFile(w, 'j.jpg', JEJU[0][1]), photoFile(w, 's.jpg', { lat: 37.3772, lng: -5.9869, original: '2026:08:02 10:00:00' })]);
+    assert.equal(w.eval('desiredEngine()'), 'google', '카카오는 해외를 못 그린다');
+    w.eval('setDayScope(1, ()=>{})');
+    assert.equal(w.eval('desiredEngine()'), 'kakao', '그 날 보이는 것이 국내뿐이면 국내 지도');
+  } finally { w.close(); }
+});
+
+test('사진 기록: 일정으로 만들기는 미리보기를 지나고, 확인해야 저장된다 — 위치는 사진의 것 그대로', { skip: noJsdom }, async () => {
+  const w = boot();
+  try {
+    emptyTrip(w);
+    w.eval('openPhotos()');
+    await w.importPhotoFiles(JEJU.map(([n, s]) => photoFile(w, n, s)));
+    const before = w.eval('store.trips.length');
+    w.document.getElementById('photoTarget').value = 'new';
+    w.document.getElementById('photoToPlan').click();
+    await tickAsync();
+    assert.equal(w.document.getElementById('photoModalBg').classList.contains('show'), false);
+    assert.ok(w.document.getElementById('pastePvBg').classList.contains('show'));
+    assert.equal(w.document.querySelector('#pastePvBg h2').textContent, '📷 사진으로 읽은 일정');
+    assert.equal(w.document.getElementById('pvRawBox').hidden, true, '글이 아니라 원문이 없다');
+    assert.equal(w.document.getElementById('pvPhotoNote').hidden, false);
+    assert.equal(w.document.getElementById('pvCancel').textContent, '← 사진으로');
+    assert.equal(w.document.getElementById('pvStart').value, '2026-08-01');
+    assert.equal(w.eval('store.trips.length'), before, '미리보기는 저장하지 않는다');
+    const names = [...w.document.querySelectorAll('#pvList input.pvName')];
+    assert.deepEqual(names.map(n => n.value), ['사진 찍은 곳 1', '사진 찍은 곳 2', '사진 찍은 곳 3']);
+    assert.deepEqual([...w.document.querySelectorAll('#pvList .pvTime')].map(t => t.textContent), ['09:00', '13:00', '10:00']);
+    assert.match(w.document.querySelector('#pvList .pvChip').textContent, /사진 위치/);
+    // 이름을 고쳐도 사진의 자리를 버리고 다시 찾지 않는다
+    names[0].value = '성산일출봉'; names[0].dispatchEvent(new w.Event('input'));
+    assert.equal(w.eval('pv.rows[0].geo.pick.lat'), w.eval('pv.rows[0].item.lat'));
+    w.eval('pvCommit()');
+    const t = activeTrip(w);
+    assert.equal(w.eval('store.trips.length'), before + 1);
+    assert.equal(t.name, '사진으로 만든 여행');
+    assert.equal(t.start, '2026-08-01');
+    assert.deepEqual(t.days.map(d => d.spots.map(s => s.name)), [['성산일출봉', '사진 찍은 곳 2'], ['사진 찍은 곳 3']]);
+    const first = t.days[0].spots[0];
+    assert.ok(Math.abs(first.lat - 33.4587) < 1e-3 && Math.abs(first.lng - 126.94255) < 1e-3);
+    assert.equal(first.at, undefined, '찍은 시각을 도착 고정으로 넣지 않는다');
+    assert.equal(first.stayMin, 40);
+    assert.equal(first.desc, '사진 2장 · 09:00–09:40');
+    assert.match(toastText(w), /'사진으로 만든 여행'을 만들었어요 · 3곳/);
+    // 새 여행에서도 그 사진 기록이 보인다(올렸던 여행의 것도 그대로)
+    assert.equal(w.eval('photoState.tripId'), t.id);
+    assert.equal(w.eval('photoState.points.length'), 4);
+    assert.equal(w.document.getElementById('pastePvBg').classList.contains('show'), false);
+  } finally { w.close(); }
+});
+
+test('사진 기록: 미리보기에서 물러나면 사진 창으로 돌아가고, 붙여넣기 미리보기는 예전 그대로다', { skip: noJsdom }, async () => {
+  const w = boot();
+  try {
+    emptyTrip(w);
+    w.eval('openPhotos()');
+    await w.importPhotoFiles(JEJU.map(([n, s]) => photoFile(w, n, s)));
+    assert.equal(w.document.getElementById('photoTarget').value, 'overwrite', '빈 여행에서는 이 여행 채우기가 기본이다(붙여넣기와 같은 규칙)');
+    w.document.getElementById('photoToPlan').click();
+    assert.equal(w.document.getElementById('pvRun').textContent, '이 여행에 채우기');
+    w.document.getElementById('pvCancel').click();
+    assert.ok(w.document.getElementById('photoModalBg').classList.contains('show'));
+    assert.equal(w.document.getElementById('pasteModalBg').classList.contains('show'), false);
+    w.document.getElementById('photoClose').click();
+    // 채우기로 담으면 그 여행에 들어가고 기록은 그 여행에 그대로다
+    w.eval('openPhotos()'); w.document.getElementById('photoToPlan').click(); w.eval('pvCommit()');
+    const t = activeTrip(w);
+    assert.equal(t.id, '__ph__'); assert.equal(t.name, '제주');
+    assert.deepEqual(t.days.map(d => d.spots.length), [2, 1]);
+    assert.equal(w.eval('photoState.tripId'), '__ph__');
+    // 글 붙여넣기는 사진의 흔적 없이 열린다
+    await pastePreview(w, '## Day 1\n- 센소지 | 도쿄', 'new');
+    assert.equal(w.document.querySelector('#pastePvBg h2').textContent, '📋 이렇게 읽었어요');
+    assert.equal(w.document.getElementById('pvRawBox').hidden, false);
+    assert.equal(w.document.getElementById('pvPhotoNote').hidden, true);
+    assert.equal(w.document.getElementById('pvCancel').textContent, '← 고쳐 쓰기');
+  } finally { w.close(); }
+});
+
+test('사진 기록: 지우면 되돌릴 수 있고, 다른 여행의 기록과 섞이지 않으며, 받은 사본에는 올리지 않는다', { skip: noJsdom }, async () => {
+  const w = boot();
+  try {
+    emptyTrip(w);
+    w.eval('openPhotos()');
+    await w.importPhotoFiles(JEJU.map(([n, s]) => photoFile(w, n, s)));
+    w.document.getElementById('photoClear').click();
+    assert.equal(w.eval('photoState.points.length'), 0);
+    assert.match(toastText(w), /사진 기록 4장을 지웠어요/);
+    w.document.querySelector('#toast .toastAct').click();
+    assert.equal(w.eval('photoState.points.length'), 4);
+    // 찍은 곳 하나만 빼기
+    w.eval('removePhotoStop(photoState.trail.days[0].stops[0].id)');
+    assert.equal(w.eval('photoState.points.length'), 2);
+    // 다른 여행으로 가면 그 여행의 기록(없음)이다
+    w.eval(`store.trips.push({id:'__other__',name:'다른 여행',start:'2026-09-01',days:[{title:'',drive:'',note:'',mode:'car',spots:[]}]}); store.activeId='__other__'; render();`);
+    assert.equal(w.eval('photoState.tripId'), '__other__');
+    assert.equal(w.eval('photoState.points.length'), 0);
+    assert.equal(w.document.getElementById('photoCount').hidden, true);
+  } finally { w.close(); }
+  const shared = bootSharedLink(SHARED_TRIP);
+  try {
+    shared.eval('openPhotos()');
+    assert.equal(shared.document.getElementById('photoModalBg').classList.contains('show'), false);
+    assert.match(shared.document.getElementById('toast').textContent, /받은 사본에는 사진을 올릴 수 없어요/);
+  } finally { shared.close(); }
+});
+
+test('설정: 저장해 둔 설정(AI로 읽기·사진 기록 보이기)을 다시 열 때 실제로 읽는다', { skip: noJsdom }, () => {
+  const w = boot('http://localhost/', { tripcanvas_cfg: JSON.stringify({ aiParse: true, model: 'claude-haiku-4-5-20251001', photoLayer: false }) });
+  try {
+    assert.equal(w.eval('cfg.aiParse'), true, '시작 묶음의 loadCfg는 선언 전이라 조용히 실패했다 — 선언 뒤에서 한 번 더 읽는다');
+    assert.equal(w.eval('cfg.model'), 'claude-haiku-4-5-20251001');
+    assert.equal(w.eval('photoState.show'), false);
+  } finally { w.close(); }
+  const fresh = boot();
+  try { assert.equal(fresh.eval('photoState.show'), true, '고른 적이 없으면 보인다'); } finally { fresh.close(); }
 });
