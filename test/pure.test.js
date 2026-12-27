@@ -753,6 +753,39 @@ test('parseTripPayload/parseStorePayload — 크기와 모든 여행을 원자�
   assert.equal(bad.ok,false);
 });
 
+test('parseStorePayload salvage — 여행 하나가 걸려도 나머지 여행을 버리지 않는다',()=>{
+  const ok={id:'one',name:'멀쩡한 여행',days:[{spots:[]}]};
+  const long={id:'two',name:'긴 메모',days:[{note:'가'.repeat(L.TC_LIMITS.stringChars+1),spots:[{name:'A',desc:'x'.repeat(L.TC_LIMITS.stringChars+50)}]}]};
+  const broken={id:'three',name:'깨진 여행',days:[{spots:[{lat:0}]}]};
+  const raw=JSON.stringify({activeId:'two',trips:[ok,long,broken]});
+  // 기본은 그대로 전부 아니면 거절이다 — 다른 탭·Next가 들이는 길
+  assert.equal(L.parseStorePayload(raw).ok,false);
+  const r=L.parseStorePayload(raw,{salvage:true});
+  assert.equal(r.ok,true);
+  assert.deepEqual(r.value.trips.map(t=>t.id),['one','two']);
+  assert.equal(r.value.activeId,'two','보던 여행이 살아 있으면 그대로 연다');
+  // 길이만 넘은 문자열은 허용 길이까지 남긴다 — 여행을 통째로 잃지 않는다
+  assert.equal(r.value.trips[1].days[0].note.length,L.TC_LIMITS.stringChars);
+  assert.equal(r.value.trips[1].days[0].spots[0].desc.length,L.TC_LIMITS.stringChars);
+  assert.deepEqual(r.repaired,['긴 메모']);
+  assert.deepEqual(r.rejected.map(x=>x.name),['깨진 여행']);
+  assert.ok(r.rejected[0].error);
+  // 고친 결과는 기본 검증도 통과한다 — 다시 저장하면 다음 실행에서 걸리지 않는다
+  assert.equal(L.parseStorePayload(JSON.stringify(r.value)).ok,true);
+  // 한도를 넘는 여행 수: 앞의 것부터 한도까지 살린다
+  const many=[]; for(let i=0;i<L.TC_LIMITS.trips+1;i++) many.push({id:'t'+i,name:'여행 '+i,days:[{spots:[]}]});
+  assert.equal(L.parseStorePayload(JSON.stringify({trips:many})).ok,false);
+  const m=L.parseStorePayload(JSON.stringify({activeId:'t'+L.TC_LIMITS.trips,trips:many}),{salvage:true});
+  assert.equal(m.ok,true); assert.equal(m.value.trips.length,L.TC_LIMITS.trips);
+  assert.equal(m.value.activeId,'t0','보던 여행이 빠졌으면 첫 여행으로');
+  assert.deepEqual(m.rejected.map(x=>x.name),['여행 '+L.TC_LIMITS.trips]);
+  // 살릴 여행이 하나도 없으면 실패다
+  assert.equal(L.parseStorePayload(JSON.stringify({trips:[broken]}),{salvage:true}).ok,false);
+  // 멀쩡한 저장소는 salvage여도 결과가 같다(rejected·repaired를 달지 않는다)
+  const clean=L.parseStorePayload(JSON.stringify({activeId:'one',trips:[ok]}),{salvage:true});
+  assert.equal(clean.ok,true); assert.equal(clean.rejected,undefined); assert.equal(clean.repaired,undefined);
+});
+
 test('normalizeBooking / normalizeTrip.bookings — 예약(가격 추적) 유입 방어', () => {
   // 정상: 기본값 채움 (type 기본 hotel, track 기본 on)
   const ok=L.normalizeBooking({id:'bk1', title:' Cap Rocat ', price:1350000.4, cur:'EUR', start:'2026-10-30', end:'2026-11-01', freeCancelUntil:'2026-10-20', cancelFee:100000});

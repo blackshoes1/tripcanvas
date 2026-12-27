@@ -122,18 +122,29 @@ function guardEdit(){
   return true;
 }
 
+const REJECTED_BACKUP_KEY='tripcanvas_rejected_backup_v1';
+/** 열 때 못 읽었거나 고쳐 읽은 것 — 조용히 넘기지 않고 한 번 말한다 @type {null|{rejected:{name:string,error:string}[],repaired:string[],all:boolean}} */
+let storeLoadNotice=null;
 function load(){
-  const raw=localStorage.getItem(LS_KEY), saved=parseStorePayload(raw);
+  // 이 기기가 스스로 쓴 저장소다 — 여행 하나가 검증에 걸렸다고 나머지까지 버리지 않는다(salvage).
+  // 전에는 1만 자 넘는 메모 하나·101번째 여행이 다음 실행에서 모든 여행을 샘플로 덮었다(2026-12-28 검토).
+  const raw=localStorage.getItem(LS_KEY), saved=parseStorePayload(raw,{salvage:true});
+  const rejected=(saved.ok&&saved.rejected)||[], repaired=(saved.ok&&saved.repaired)||[];
+  const partial=rejected.length>0||repaired.length>0;
   if(saved.ok) store=saved.value;
-  else if(raw){
-    reportOperationalError('local.invalid',new Error('validation'));
-    // 거부된 정상 크기 원문은 새 seed로 덮어쓰기 전에 1회 복구본으로 남긴다.
-    if(raw.length<=TC_LIMITS.storeBytes) try{ localStorage.setItem('tripcanvas_rejected_backup_v1',raw); }catch(_){}
+  if(raw && (!saved.ok||partial)){
+    reportOperationalError('local.invalid',new Error('validation'),{rejected:rejected.length,repaired:repaired.length,all:!saved.ok});
+    // 걸린 원문은 덮어쓰기 전에 1회 복구본으로 남긴다 — 빠지거나 줄인 것을 되찾을 유일한 사본이다.
+    let kept=false;
+    if(raw.length<=TC_LIMITS.storeBytes) try{ localStorage.setItem(REJECTED_BACKUP_KEY,raw); kept=true; }catch(_){}
+    storeLoadNotice={rejected,repaired,all:!saved.ok};
+    setTimeout(()=>showStoreLoadNotice(kept),600);
   }
   if(!store || !store.trips || !store.trips.length){
     const sample=sampleTrip(); store = {trips:[sample], activeId:sample.id};
     save();
   }
+  else if(partial) save();   // 고쳐 읽은 모양으로 다시 써 둔다 — 다음 실행에서 같은 일이 되풀이되지 않게
   // 실행취소의 기준선은 **연 순간의 문서**다. 비워 두면 첫 save가 기준선만 세우고 쌓지 않아,
   // 앱을 연 뒤 첫 변경(예약 편집·'이대로 조정' 수락)은 되돌릴 수 없었다(2026-10-03 UX 검토).
   if(histLast===null) histLast=JSON.stringify(store);
@@ -297,6 +308,37 @@ document.addEventListener('keydown',e=>{
 // 다른 탭의 기록(storage 이벤트는 쓴 탭 자신에겐 안 온다)을 감지하면 그걸 정본으로 받아들인다.
 let pendingExternalStore=null;
 // 입력·검색·지도 지정 중이면 화면을 뺏지 않는다 (SW 자동 새로고침과 같은 판정)
+/** 못 읽은 원문을 파일로 내려받는다 — 복구본은 개발자 도구로만 닿을 수 있었다 */
+function downloadRejectedBackup(){
+  let raw=null; try{ raw=localStorage.getItem(REJECTED_BACKUP_KEY); }catch(_){}
+  if(!raw){ toast('남아 있는 원문이 없어요','#b4342a'); return; }
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
+  a.download='withj-backup-'+todayISO()+'.json'; a.click();
+  toast(`'${a.download}' 파일로 저장했어요`);
+}
+/** @param {boolean} kept 원문 복구본을 남겼는가 */
+function showStoreLoadNotice(kept){
+  const n=storeLoadNotice; if(!n) return;
+  const names=(/** @type {string[]} */ list)=>list.slice(0,2).map(x=>`'${x}'`).join(', ')+(list.length>2? ` 외 ${list.length-2}개` : '');
+  const parts=[];
+  if(n.all) parts.push('저장된 여행을 읽지 못해 샘플로 열었어요');
+  if(n.rejected.length) parts.push(`${names(n.rejected.map(r=>r.name))} 여행을 읽지 못해 목록에서 뺐어요`);
+  if(n.repaired.length) parts.push(`${names(n.repaired)} 여행의 너무 긴 글은 ${TC_LIMITS.stringChars.toLocaleString('ko-KR')}자까지만 남겼어요`);
+  toast(parts.join(' · '),'#b4342a', kept? {label:'원문 내려받기',fn:downloadRejectedBackup} : undefined);
+}
+// 글자 수 한도는 적는 곳에서 막는다 — 저장할 때는 길이를 보지 않아, 넘긴 글이 다음 실행의 검증에서야 걸렸다.
+// 붙여넣을 일정 원문(#pasteText)은 한 칸에 저장되는 글이 아니라서 뺀다(저장 전에 여행 전체를 검증한다).
+document.addEventListener('focusin',e=>{
+  const el=/** @type {any} */(e.target); if(!el||el.id==='pasteText') return;
+  const text=el.tagName==='TEXTAREA' || (el.tagName==='INPUT' && /^(text|search|url|)$/.test(el.getAttribute('type')||''));
+  if(text && !(el.maxLength>0 && el.maxLength<=TC_LIMITS.stringChars)) el.maxLength=TC_LIMITS.stringChars;
+});
+/** 여행 수 한도 — 넘겨 만들지 않는다(사람이 여행을 새로 들이는 진입점이 함께 쓴다) */
+function tripLimitReached(){
+  if(store.trips.length<TC_LIMITS.trips) return false;
+  toast(`여행은 ${TC_LIMITS.trips}개까지 저장돼요 — 안 쓰는 여행을 지운 뒤 다시 해 주세요`,'#b4342a');
+  return true;
+}
 function isBusyEditing(){
   return pickMode || searching || _importing
     || !!document.querySelector('.modalBg.show') || !!document.querySelector('dialog[open]') || document.getElementById('travel').classList.contains('show');
@@ -3904,6 +3946,7 @@ document.getElementById('ntRun').onclick=()=>{
   const name=document.getElementById('ntName').value.trim()||NT_FALLBACK_NAME;
   const start=document.getElementById('ntStart').value;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(start))return fieldError('ntStart','시작일을 정해 주세요');
+  if(tripLimitReached()) return;
   document.getElementById('newTripBg').classList.remove('show');
   createNewTrip({name,start,dayCount:newTripDayCount(),mode:document.getElementById('ntMode').value});
   toast(`${name} · ${newTripDayCount()}일 — 이제 장소를 담아 보세요`,'#3e7a4c');
@@ -5511,6 +5554,7 @@ document.getElementById('importFile').onchange=e=>{
       // 무엇이 문제인지 말한다 — 검증이 이미 계산한 이유('JSON 형식이 올바르지 않아요' 등)를 버리고 한 문장만 보였다(2026-10-03)
       if(!result.ok){ reportOperationalError('import.invalid',new Error(result.error)); toast(`여행 파일을 가져오지 못했어요 — ${result.error}`,'#b4342a'); return; }
       const t=result.value;
+      if(tripLimitReached()) return;
       leaveViewMode();   // 받은 사본을 보던 중이면 그 보기를 닫고 내 여행으로 가져온다
       // 같은 파일을 다시 가져와도 어느 것이 가져온 것인지 보이게
       t.id=uid(); t.name=distinctTripName(t.name,'가져옴');
@@ -5642,7 +5686,7 @@ function decodeSharedTrip(encoded){
 // 읽기전용 보기에서 내 저장소로 복사 — 원본과 끊긴 **사본**이라는 것을 이름과 말로 남긴다(2026-10-03 UX 검토).
 // 같은 이름으로 들어가면 일행이 '편집하려고' 저장한 사본이 원본처럼 보이고, 거기 고친 것은 아무에게도 안 간다.
 document.getElementById('roSave').onclick=()=>{
-  if(!viewMode) return;
+  if(!viewMode||tripLimitReached()) return;
   const t=JSON.parse(JSON.stringify(viewMode));
   const name=t.name||'공유된 여행';
   t.id=uid(); t.name=/\(사본\)$/.test(name)? name : name+' (사본)';
@@ -6396,6 +6440,7 @@ function pvCommit(){
   if(!checked.ok){ reportOperationalError('paste.invalid',new Error('validation')); toast(checked.error,'#b4342a'); return; }
   const parsed=checked.value;
   if(kind!=='new' && !guardEdit()) return;   // 보기 권한 여행에는 이어붙이기·덮어쓰기를 못 한다
+  if(kind==='new' && tripLimitReached()) return;
   const cur=trip(), snap=snapshot();
   let nextTrip;
   if(kind==='append'){

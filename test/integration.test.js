@@ -9169,3 +9169,45 @@ test('With J 이야기: 카탈로그가 없거나 비어 있으면 아무 버튼
     assert.equal(w.document.querySelectorAll('.story').length, 0);
   } finally { w.close(); }
 });
+
+test('저장소: 여행 하나가 한도를 넘겨도 다음 실행에서 다른 여행을 잃지 않는다', async () => {
+  const lib = require('../lib.js');
+  const ok = { id: 'keep', name: '멀쩡한 여행', start: '2026-10-01', days: [{ spots: [{ name: 'A' }] }] };
+  const long = { id: 'long', name: '긴 메모 여행', start: '2026-10-02', days: [{ note: '가'.repeat(lib.TC_LIMITS.stringChars + 5), spots: [] }] };
+  const raw = JSON.stringify({ activeId: 'long', trips: [ok, long] });
+  const w = boot('http://localhost/', { tripcanvas_v1: raw });
+  const ids = w.eval('store.trips.map(t=>t.id)');
+  assert.deepEqual([...ids], ['keep', 'long'], '두 여행이 모두 남는다 — 전에는 샘플 하나로 덮였다');
+  assert.equal(w.eval('store.activeId'), 'long');
+  assert.equal(w.eval('store.trips[1].days[0].note.length'), lib.TC_LIMITS.stringChars);
+  // 고쳐 읽은 모양으로 다시 써서 다음 실행은 깨끗하다
+  assert.equal(lib.parseStorePayload(w.localStorage.getItem('tripcanvas_v1')).ok, true);
+  // 원문은 복구본으로 남고, 무슨 일이 있었는지 말하며 내려받을 길을 준다
+  assert.equal(w.localStorage.getItem('tripcanvas_rejected_backup_v1'), raw);
+  await new Promise(r => setTimeout(r, 700));
+  const toast = w.document.getElementById('toast');
+  assert.match(toast.textContent, /긴 메모 여행.*까지만 남겼어요/);
+  assert.ok([...toast.querySelectorAll('.toastAct')].some(b => b.textContent === '원문 내려받기'));
+  w.close();
+});
+
+test('저장소: 글 입력칸은 포커스될 때 저장 한도만큼 길이 제한이 걸리고, 여행 수 한도에서는 새 여행을 만들지 않는다', () => {
+  const lib = require('../lib.js');
+  const w = boot();
+  const note = w.document.getElementById('dayNote');
+  note.dispatchEvent(new w.FocusEvent('focusin', { bubbles: true }));
+  assert.equal(note.maxLength, lib.TC_LIMITS.stringChars);
+  const body = w.document.getElementById('noteBodyInput');
+  body.dispatchEvent(new w.FocusEvent('focusin', { bubbles: true }));
+  assert.equal(body.maxLength, 4000, '더 좁게 정한 칸은 그대로');
+  const paste = w.document.getElementById('pasteText');
+  paste.dispatchEvent(new w.FocusEvent('focusin', { bubbles: true }));
+  assert.equal(paste.maxLength, -1, '붙여넣을 일정 원문은 제한하지 않는다');
+  w.eval(`while(store.trips.length<TC_LIMITS.trips) store.trips.push({id:'x'+store.trips.length,name:'n',days:[{spots:[]}]});`);
+  w.document.getElementById('ntName').value = '넘치는 여행';
+  w.document.getElementById('ntStart').value = '2026-11-01';
+  w.document.getElementById('ntRun').onclick();
+  assert.equal(w.eval('store.trips.length'), lib.TC_LIMITS.trips);
+  assert.match(w.document.getElementById('toast').textContent, /개까지 저장돼요/);
+  w.close();
+});

@@ -514,6 +514,23 @@ describe('resolveClock', () => {
     expect(resolveClock(trip, 0, new URL('http://x/'), NOW)).toEqual({ todayISO: '2026-09-01', nowMinutes: 13 * 60 });
   });
 
+  it('일자를 지정하지 않으면 첫 날이 아니라 오늘 일자의 시간대로 시계를 푼다', () => {
+    // 2026-12-28 검토: 워커·travel-state는 첫 날 시간대, 도착 접수는 목표 일자 시간대로 시계를 풀어
+    // 시간대가 바뀌는 여행에서 도착 인식이 조용히 무효가 되고 잠금화면의 '다음'이 몇 시간 어긋났다.
+    const trip: TripDoc = { start: '2026-08-31', days: [
+      { timeZone: 'Asia/Seoul', spots: [] }, { timeZone: 'Europe/Madrid', spots: [] }] };
+    const madrid = { todayISO: '2026-09-01', nowMinutes: 6 * 60 };
+    expect(resolveClock(trip, null, new URL('http://x/'), NOW)).toEqual(madrid);
+    // 오늘 일자를 직접 준 것(도착 접수)과 같은 시계다
+    expect(resolveClock(trip, 1, new URL('http://x/'), NOW)).toEqual(madrid);
+    // 여행 기간 밖이면 예전처럼 첫 날 시간대다
+    const before: TripDoc = { ...trip, start: '2026-10-01' };
+    expect(resolveClock(before, null, new URL('http://x/'), NOW)).toEqual({ todayISO: '2026-09-01', nowMinutes: 13 * 60 });
+    // 기기가 날짜를 주면 그 날짜의 일자로 시간대를 고른다
+    expect(resolveClock(trip, null, new URL('http://x/?date=2026-08-31'), NOW))
+      .toEqual({ todayISO: '2026-08-31', nowMinutes: 13 * 60 });
+  });
+
   it('시간대가 없으면 UTC로 떨어지고 깨지지 않는다', () => {
     const utc = resolveClock({ days: [{ spots: [] }] }, 0, new URL('http://x/'), NOW);
     expect(utc).toEqual({ todayISO: '2026-09-01', nowMinutes: 4 * 60 });

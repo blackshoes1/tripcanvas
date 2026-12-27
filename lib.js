@@ -1645,16 +1645,61 @@
     if(typeof text!=='string'||_utf8Bytes(text)>TC_LIMITS.jsonBytes) return {ok:false,error:'여행 파일이 허용 크기를 초과했어요'};
     try{ return validateTripPayload(JSON.parse(text)); }catch(_){ return {ok:false,error:'JSON 형식이 올바르지 않아요'}; }
   }
-  /** @param {string|null} text @returns {{ok:true,value:any}|{ok:false,error:string}} */
-  function parseStorePayload(text){
+  /**
+   * 허용 길이를 넘는 문자열을 그 길이까지만 남긴다(제자리 수정). 고친 개수를 돌려준다.
+   * 깊이 한도 너머는 건드리지 않는다 — 그런 문서는 어차피 검증이 거절한다.
+   * @param {any} node @param {number} [depth] @returns {number}
+   */
+  function _clampLongStrings(node,depth){
+    const d=depth||0; let n=0;
+    if(!node||typeof node!=='object'||d>TC_LIMITS.depth) return 0;
+    for(const key of Object.keys(node)){
+      const v=node[key];
+      if(typeof v==='string'){ if(v.length>TC_LIMITS.stringChars){ node[key]=v.slice(0,TC_LIMITS.stringChars); n++; } }
+      else n+=_clampLongStrings(v,d+1);
+    }
+    return n;
+  }
+  /**
+   * 기기 저장소 원문을 검증한다. 기본은 **전부 아니면 거절**이다(다른 탭·Next가 들이는 길).
+   *
+   * `salvage:true`는 이 기기가 스스로 쓴 저장소를 여는 길(app `load`)만 쓴다 — 여행 하나가 걸렸다고 나머지를 버리지 않는다.
+   * 전에는 1만 자 넘는 메모 하나(저장할 때는 길이를 보지 않았다)나 101번째 여행이 다음 실행에서 저장소 전체를 거절시켜
+   * 모든 여행이 샘플로 덮였다(2026-12-28 검토). 길이만 넘은 문자열은 허용 길이까지 남기고(`repaired`), 그래도 못 읽는
+   * 여행과 한도 밖의 여행만 뺀다(`rejected`). 원문은 부르는 쪽이 백업한다 — 여기서는 저장하지 않는다.
+   * @param {string|null} text @param {{salvage?:boolean}=} options
+   * @returns {{ok:true,value:any,rejected?:{name:string,error:string}[],repaired?:string[]}|{ok:false,error:string}}
+   */
+  function parseStorePayload(text,options){
     if(!text) return {ok:false,error:'저장 데이터가 없어요'};
     if(_utf8Bytes(text)>TC_LIMITS.storeBytes) return {ok:false,error:'저장 데이터가 허용 크기를 초과했어요'};
+    const salvage=!!(options&&options.salvage);
     try{
       const raw=JSON.parse(text);
-      if(!raw||typeof raw!=='object'||!Array.isArray(raw.trips)||!raw.trips.length||raw.trips.length>TC_LIMITS.trips) return {ok:false,error:'저장소 형식이 올바르지 않아요'};
+      if(!raw||typeof raw!=='object'||!Array.isArray(raw.trips)||!raw.trips.length) return {ok:false,error:'저장소 형식이 올바르지 않아요'};
+      if(!salvage&&raw.trips.length>TC_LIMITS.trips) return {ok:false,error:'저장소 형식이 올바르지 않아요'};
       const out=Object.assign({},raw), trips=[];
-      for(const trip of raw.trips){ const result=validateTripPayload(trip); if(!result.ok) return result; trips.push(result.value); }
+      /** @type {{name:string,error:string}[]} */ const rejected=[];
+      /** @type {string[]} */ const repaired=[];
+      /** @param {any} t */
+      const nameOf=t=>(t&&typeof t==='object'&&typeof t.name==='string'&&t.name.trim())? t.name.trim().slice(0,80) : '이름 없는 여행';
+      for(const trip of raw.trips){
+        let result=validateTripPayload(trip);
+        if(!result.ok&&!salvage) return result;
+        if(!result.ok&&_clampLongStrings(trip)){
+          result=validateTripPayload(trip);
+          if(result.ok) repaired.push(nameOf(result.value));
+        }
+        if(!result.ok){ rejected.push({name:nameOf(trip),error:result.error}); continue; }
+        if(trips.length>=TC_LIMITS.trips){ rejected.push({name:nameOf(result.value),error:`여행은 ${TC_LIMITS.trips}개까지 저장돼요`}); continue; }
+        trips.push(result.value);
+      }
+      if(!trips.length) return {ok:false,error:rejected.length? rejected[0].error : '저장소 형식이 올바르지 않아요'};
       out.trips=trips;
+      if(salvage&&(rejected.length||repaired.length)){
+        if(typeof out.activeId!=='string'||!trips.some(t=>t.id===out.activeId)) out.activeId=trips[0].id;
+        return {ok:true,value:out,rejected,repaired};
+      }
       if(typeof out.activeId!=='string'||!trips.some(t=>t.id===out.activeId)) out.activeId=trips[0].id;
       return {ok:true,value:out};
     }catch(_){ return {ok:false,error:'저장 JSON 형식이 올바르지 않아요'}; }

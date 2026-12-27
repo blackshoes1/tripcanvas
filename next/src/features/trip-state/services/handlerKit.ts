@@ -142,30 +142,48 @@ export function bearerToken(request: Request): string | null {
   return m ? m[1].trim() : null;
 }
 
-/** 여행지 현지 기준 날짜·분. 클라이언트가 명시하면 그 값이 이긴다(기기가 현지 시각을 안다). */
+/**
+ * 여행지 현지 기준 날짜·분. 클라이언트가 명시하면 그 값이 이긴다(기기가 현지 시각을 안다).
+ *
+ * 일자를 지정하지 않으면(`dayIndexHint` null) **오늘 일자의 시간대**로 푼다: 첫 날 시간대로 오늘을 찾고, 그 일자의
+ * 시간대가 다르면 그 시간대로 다시 계산한다. 전에는 언제나 첫 날 시간대라, 인천에서 떠나 마드리드에 있는 날에도
+ * 서울 시각으로 타임라인을 판정했고(잠금화면의 '다음'이 몇 시간 어긋난다), 목표 일자 시간대로 접수한 도착 근거와
+ * 시계가 달라 도착 인식이 조용히 무효가 됐다(2026-12-28 검토). 여행 기간 밖이면 첫 날 시간대 그대로다.
+ */
 export function resolveClock(
   trip: TripDoc, dayIndexHint: number | null, url: URL, now: Date
 ): { todayISO: string; nowMinutes: number } {
   const qDate = url.searchParams.get('date');
   const qNow = url.searchParams.get('now');
+  const forcedDate = qDate && /^\d{4}-\d{2}-\d{2}$/.test(qDate) ? qDate : null;
   // 정하지 않았으면 일정에서 읽은 시간대 — 웹 travelClock과 같은 규칙
-  const zone = trip.days?.length ? legacyLib.effectiveTimeZone(trip, dayIndexHint ?? 0).timeZone : (trip.timeZone || '');
-  let todayISO = '';
-  let nowMinutes = 9 * 60;
-  try {
-    const fmt = new Intl.DateTimeFormat('en-CA', {
-      timeZone: zone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-    });
-    const parts: Record<string, string> = {};
-    fmt.formatToParts(now).forEach((p) => { if (p.type !== 'literal') parts[p.type] = p.value; });
-    todayISO = `${parts.year}-${parts.month}-${parts.day}`;
-    nowMinutes = Number(parts.hour) * 60 + Number(parts.minute);
-  } catch {
-    todayISO = now.toISOString().slice(0, 10);
-    nowMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const zoneOf = (dayIndex: number): string =>
+    trip.days?.length ? legacyLib.effectiveTimeZone(trip, dayIndex).timeZone : (trip.timeZone || '');
+  const clockIn = (zone: string): { todayISO: string; nowMinutes: number } => {
+    try {
+      const fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      });
+      const parts: Record<string, string> = {};
+      fmt.formatToParts(now).forEach((p) => { if (p.type !== 'literal') parts[p.type] = p.value; });
+      return { todayISO: `${parts.year}-${parts.month}-${parts.day}`, nowMinutes: Number(parts.hour) * 60 + Number(parts.minute) };
+    } catch {
+      return { todayISO: now.toISOString().slice(0, 10), nowMinutes: now.getUTCHours() * 60 + now.getUTCMinutes() };
+    }
+  };
+  let zone = zoneOf(dayIndexHint ?? 0);
+  let clock = clockIn(zone);
+  if (dayIndexHint == null && trip.days?.length) {
+    // 시간대를 바꾸면 날짜가 넘어가 일자가 또 바뀔 수 있다 — 두 번까지만 따라간다(날짜 경계에서 오가지 않게).
+    for (let i = 0; i < 2; i++) {
+      const next = zoneOf(resolveDayIndex(trip, forcedDate ?? clock.todayISO));
+      if (next === zone) break;
+      zone = next; clock = clockIn(zone);
+    }
   }
-  if (qDate && /^\d{4}-\d{2}-\d{2}$/.test(qDate)) todayISO = qDate;
+  let { todayISO, nowMinutes } = clock;
+  if (forcedDate) todayISO = forcedDate;
   if (qNow) {
     const m = /^(\d{1,2}):(\d{2})$/.exec(qNow);
     if (m) nowMinutes = Math.min(1439, Math.max(0, Number(m[1]) * 60 + Number(m[2])));
