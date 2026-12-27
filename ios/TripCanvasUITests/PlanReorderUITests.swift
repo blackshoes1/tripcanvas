@@ -87,6 +87,14 @@ final class PlanReorderUITests: XCTestCase {
         XCTAssertEqual(name.value as? String, "나장소")
     }
 
+    /// 길게 누르기는 끌기의 시작이지 탭이 아니다 — 끌지 않고 놓아도 편집기가 열리지 않고 순서도 그대로다.
+    func testLongPressWithoutDragDoesNotOpenTheEditor() {
+        let app = launch()
+        row(app, "나장소").press(forDuration: 1.2)
+        XCTAssertFalse(app.textFields["spotEditorName"].waitForExistence(timeout: 2), "길게 눌렀다 놓은 손은 탭이 아니다")
+        expectState(app, "order=가장소,나장소,다장소,라장소; saves=0")
+    }
+
     /// 줄의 할 일은 줄 끝 ⋯에 있다(컨텍스트 메뉴는 길게 누르기를 끌기와 다퉈 없앴다). ⋯는 편집기를 함께 열지 않는다.
     func testRowMenuOffersActionsWithoutOpeningTheEditor() {
         let app = launch()

@@ -22,7 +22,7 @@ struct PlanSpotList: View {
     /// 상단 요약을 펼쳤는가. 기본은 접힘 — 기본 화면에서는 일정이 요약보다 중요하다.
     @State private var summaryExpanded = false
     @State private var staffCard: StaffShowCard?
-    /// With J 이야기 창. 장소 줄의 길게 누르기와 일자 머리의 도시 이야기가 연다.
+    /// With J 이야기 창. 장소 줄 끝의 ⋯와 일자 머리의 도시 이야기가 연다.
     @State private var storyTarget: StoryTarget?
     /// 이야기 카탈로그를 읽는다. 여행 화면 밖(테스트·하네스)에서는 없다 — 그때는 이야기 표시가 없다.
     @Environment(AppEnvironment.self) private var env: AppEnvironment?

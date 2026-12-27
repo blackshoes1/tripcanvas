@@ -12,7 +12,7 @@ struct SpotRow: View {
     /// 세로 선을 이 줄 위·아래로 잇는가. 하루의 첫 줄 위와 끝 줄 아래는 비운다(선이 허공에서 시작하지 않게).
     var railTop = true
     var railBottom = true
-    /// With J 이야기가 붙는 장소인가. **표시만** 한다 — 여는 길은 길게 누르기·편집기·장소 정보다(`PlanSpotList`).
+    /// With J 이야기가 붙는 장소인가. **표시만** 한다 — 여는 길은 줄 끝 ⋯·편집기·장소 정보다(`PlanSpotList`).
     var hasStory = false
 
     /// 시간 칸 폭. 승인 시안의 왼쪽 시각 열이다 — `07:20`이 기준이고 글자 크기 설정을 따라 커진다.

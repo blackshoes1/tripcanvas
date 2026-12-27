@@ -40,6 +40,17 @@ struct PlanSpotTapSurface: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            attachRecognizer()
+        }
+
+        /// 창은 그대로인데 부모만 바뀌는 경우(셀 재사용으로 내용이 옮겨질 때)에도 다시 단다 —
+        /// 안 그러면 인식기가 옛 셀에 남아 이 줄의 탭이 죽는다.
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            attachRecognizer()
+        }
+
+        private func attachRecognizer() {
             guard let recognizer else { return }
             guard window != nil else { detachRecognizer(); return }
             let host = hostView()
@@ -82,11 +93,16 @@ struct PlanSpotTapSurface: UIViewRepresentable {
 }
 
 /// UIKit의 기본 탭 허용 이동량 대신 날짜 드래그와 같은 12pt를 경계로 쓴다.
+/// 길게 누른 손도 탭이 아니다 — 길게 누르기는 순서 바꾸기(끌기)의 시작이라, 끌지 않고 놓아도 편집기를 열지 않는다.
 private final class PlanTapRecognizer: UITapGestureRecognizer {
+    /// 목록이 줄을 들어 올리는 시간(약 0.5초)보다 짧게 잡는다.
+    private static let longPress: TimeInterval = 0.45
     private var origin: CGPoint?
+    private var began: TimeInterval?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         origin = touches.first?.location(in: nil)
+        began = touches.first?.timestamp
         super.touchesBegan(touches, with: event)
     }
 
@@ -96,13 +112,19 @@ private final class PlanTapRecognizer: UITapGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard !movedTooFar(touches) else { state = .failed; return }
+        guard !movedTooFar(touches), !heldTooLong(touches) else { state = .failed; return }
         super.touchesEnded(touches, with: event)
     }
 
     override func reset() {
         super.reset()
         origin = nil
+        began = nil
+    }
+
+    private func heldTooLong(_ touches: Set<UITouch>) -> Bool {
+        guard let began, let ended = touches.first?.timestamp else { return false }
+        return ended - began >= Self.longPress
     }
 
     private func movedTooFar(_ touches: Set<UITouch>) -> Bool {
