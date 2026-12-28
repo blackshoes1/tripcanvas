@@ -1666,7 +1666,8 @@
    * `salvage:true`는 이 기기가 스스로 쓴 저장소를 여는 길(app `load`)만 쓴다 — 여행 하나가 걸렸다고 나머지를 버리지 않는다.
    * 전에는 1만 자 넘는 메모 하나(저장할 때는 길이를 보지 않았다)나 101번째 여행이 다음 실행에서 저장소 전체를 거절시켜
    * 모든 여행이 샘플로 덮였다(2026-12-28 검토). 길이만 넘은 문자열은 허용 길이까지 남기고(`repaired`), 그래도 못 읽는
-   * 여행과 한도 밖의 여행만 뺀다(`rejected`). 원문은 부르는 쪽이 백업한다 — 여기서는 저장하지 않는다.
+   * 여행만 뺀다(`rejected`). 여행 수 한도로는 빼지 않는다 — 멀쩡한 여행을 목록에서 지우느니 넘긴 채로 연다(로그인 병합·충돌 사본은
+   * 한도를 넘길 수 있고, 크기는 `storeBytes`가 묶는다). 원문은 부르는 쪽이 백업한다 — 여기서는 저장하지 않는다.
    * @param {string|null} text @param {{salvage?:boolean}=} options
    * @returns {{ok:true,value:any,rejected?:{name:string,error:string}[],repaired?:string[]}|{ok:false,error:string}}
    */
@@ -1691,7 +1692,6 @@
           if(result.ok) repaired.push(nameOf(result.value));
         }
         if(!result.ok){ rejected.push({name:nameOf(trip),error:result.error}); continue; }
-        if(trips.length>=TC_LIMITS.trips){ rejected.push({name:nameOf(result.value),error:`여행은 ${TC_LIMITS.trips}개까지 저장돼요`}); continue; }
         trips.push(result.value);
       }
       if(!trips.length) return {ok:false,error:rejected.length? rejected[0].error : '저장소 형식이 올바르지 않아요'};

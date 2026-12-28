@@ -1203,11 +1203,13 @@ describe('구간 캐시 — 읽기는 응답 전, 채우기는 응답 뒤', () =
 
   it('travel-state도 같은 캐시로 계산한다 — 서버 워커와 잠금화면 내용이 갈리지 않게', async () => {
     // 2026-12-28 검토: 이 라우트만 캐시 없이 직선 추정이라, 같은 문서·같은 시각에 워커(도로)와 stateVersion이 번갈아 바뀌었다
-    const { handlers, read, filled } = withLegs({ [lib.legKey(P(40.40), P(40.41), 'car')]: { sec: 1200, m: 9000, path: 'enc' } });
+    const { handlers, read, waited, filled } = withLegs({ [lib.legKey(P(40.40), P(40.41), 'car')]: { sec: 1200, m: 9000, path: 'enc' } });
     const body = (await (await handlers.travelState(new Request('https://x/y?day=0', auth()), 'trip-1')).json()) as TravelStateResponse;
     expect(read).toEqual([0]);
     expect(body.today.travelTimeSource).toBe('ROUTED');
-    expect(filled).toEqual([]);   // 여행 중 연속 호출이다 — 여기서는 채우기(유료 조회)를 일으키지 않는다
+    // 여행 중 연속 호출이다 — 이미 조회된 것만 읽는다. 기다리면(대기 > 0) 읽기가 유료 조회를 일으키고 호출마다 지연이 붙는다
+    expect(waited).toEqual([0]);
+    expect(filled).toEqual([]);
   });
 
   it('캐시를 읽다 실패해도 답은 나간다 — 추정으로 떨어질 뿐이다', async () => {

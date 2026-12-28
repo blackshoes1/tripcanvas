@@ -772,13 +772,13 @@ test('parseStorePayload salvage — 여행 하나가 걸려도 나머지 여행�
   assert.ok(r.rejected[0].error);
   // 고친 결과는 기본 검증도 통과한다 — 다시 저장하면 다음 실행에서 걸리지 않는다
   assert.equal(L.parseStorePayload(JSON.stringify(r.value)).ok,true);
-  // 한도를 넘는 여행 수: 앞의 것부터 한도까지 살린다
+  // 한도를 넘는 여행 수: 멀쩡한 여행을 목록에서 빼지 않는다(로그인 병합·충돌 사본은 한도를 넘길 수 있다) — 알릴 것도 없다
   const many=[]; for(let i=0;i<L.TC_LIMITS.trips+1;i++) many.push({id:'t'+i,name:'여행 '+i,days:[{spots:[]}]});
   assert.equal(L.parseStorePayload(JSON.stringify({trips:many})).ok,false);
   const m=L.parseStorePayload(JSON.stringify({activeId:'t'+L.TC_LIMITS.trips,trips:many}),{salvage:true});
-  assert.equal(m.ok,true); assert.equal(m.value.trips.length,L.TC_LIMITS.trips);
-  assert.equal(m.value.activeId,'t0','보던 여행이 빠졌으면 첫 여행으로');
-  assert.deepEqual(m.rejected.map(x=>x.name),['여행 '+L.TC_LIMITS.trips]);
+  assert.equal(m.ok,true); assert.equal(m.value.trips.length,L.TC_LIMITS.trips+1);
+  assert.equal(m.value.activeId,'t'+L.TC_LIMITS.trips,'보던 여행도 그대로다');
+  assert.equal(m.rejected,undefined); assert.equal(m.repaired,undefined);
   // 살릴 여행이 하나도 없으면 실패다
   assert.equal(L.parseStorePayload(JSON.stringify({trips:[broken]}),{salvage:true}).ok,false);
   // 멀쩡한 저장소는 salvage여도 결과가 같다(rejected·repaired를 달지 않는다)
