@@ -201,6 +201,7 @@ import XCTest
         XCTAssertTrue(stray.isEmpty)
     }
 
+    func testAlreadyInsideIsReportedAfterRegistrationAndDuplicateEntryIsDeduplicated() async throws {
         let manager = ArrivalManager(), background = ArrivalBackground()
         let monitor = monitor(manager, background: background)
         var events: [LiveActivityArrivalRequest] = []
