@@ -1016,7 +1016,8 @@ function createGoogleMap(){
   host.appendChild(canvas);
   map=new google.maps.Map(canvas,{
     center:prev? prev.getCenter() : {lat:40,lng:-3.7}, zoom:prev? prev.getZoom() : 6, mapId:'DEMO_MAP_ID',
-    disableDefaultUI:true, zoomControl:true, clickableIcons:true, gestureHandling:'greedy',
+    // 폰(좁고 터치)에서는 확대·축소 단추를 두지 않는다 — 두 손가락으로 하고, 150px 남짓한 지도에서 단추가 핀을 덮었다(2026-12-29 UX 점검)
+    disableDefaultUI:true, zoomControl:!mediaMatches('(max-width: 760px) and (pointer: coarse)'), clickableIcons:true, gestureHandling:'greedy',
     // 확대·축소는 오른쪽 위 — 기본 자리(오른쪽 아래)는 데스크톱 범례(#legend)가 덮어 눌러도 줌이 그대로였다(2026-10-03 UX 검토).
     // 왼쪽 아래는 Google 로고 자리라 쓰지 않는다
     zoomControlOptions:{position:google.maps.ControlPosition.RIGHT_TOP},
@@ -2168,7 +2169,7 @@ function render(){
   const sampleUpdate=document.getElementById('sampleUpdate');
   const oldSample=isSampleTrip(t)&&t.sampleVersion!==SAMPLE_TRIP_VERSION;
   if(sampleUpdate) sampleUpdate.hidden=!!viewMode||!oldSample;
-  document.getElementById('sampleInfo').textContent=oldSample?'샘플이 업데이트됐어요 · 이전 편집본은 보관돼요':'샘플 여행이에요 · 고쳐 봐도 이 기기에만 남아요';
+  document.getElementById('sampleInfo').textContent=oldSample?'샘플이 업데이트됐어요 · 이전 편집본은 보관돼요':'샘플 여행이에요 · 고쳐도 이 기기에만 남아요';
   syncHeaderEmphasis(t);
   updateCollabUI();
   syncSheetTop();   // 헤더 아래 띠(샘플·보기 권한 안내)와 필터바 높이가 정해진 뒤에 잰다
@@ -2197,7 +2198,7 @@ function syncHeaderEmphasis(t){
 function mediaMatches(q){ return typeof window.matchMedia==='function' && window.matchMedia(q).matches; }
 /**
  * 모바일 시트 한 단계의 높이(px) — style.css 모바일 블록의 `#sidebar[data-snap]`와 **같은 식**이라 둘을 함께 바꾼다.
- * 시트는 하단 동작 바 위에서 끝나므로 단계(15/60/88dvh)에서 그 바의 높이를 뺀다 — 안 빼면 시트 위 끝이 바만큼 밀려
+ * 시트는 하단 동작 바 위에서 끝나므로 단계(15/55/88dvh)에서 그 바의 높이를 뺀다 — 안 빼면 시트 위 끝이 바만큼 밀려
  * 375×812에서 지도가 38px만 보였다(2026-10-05, 바가 생기기 전에는 153px). 접힌 시트도 손잡이와 첫 줄이 보이는 높이는 남긴다.
  * @param {string} snap 'collapsed'|'half'|'expanded' @returns {number}
  */
@@ -2206,7 +2207,7 @@ function sheetSnapPx(snap){
   const room=vh-(sheetTopPx()||vh*.12)-actions;   // 일자 칩 아래 ~ 하단 바 위
   if(snap==='collapsed') return Math.max(72,vh*.15-actions);
   if(snap==='expanded') return Math.min(room,vh*.88);
-  return Math.min(room,Math.max(120,vh*.6-actions));
+  return Math.min(room,Math.max(120,vh*.55-actions));   // 반판은 55dvh — 60일 때 지도가 150px 남짓이었다(2026-12-29 UX 점검). style.css와 같은 값
 }
 /** 모바일 시트가 **도착할** 높이(px) — 높이는 .22s 전환하므로 지금 재면 옛 높이다. */
 function sheetHeightPx(sb){
@@ -2226,6 +2227,9 @@ function mapCoveredEdges(){
   }
   const pd=document.getElementById('placeDetails');
   if(pd&&pd.open){ const r=pd.getBoundingClientRect(); if(r.width&&r.height) covers.push(r); }
+  // 펴 둔 범례 — 접힌 단추는 작아서 세지 않는다
+  const lg=document.getElementById('legend');
+  if(lg&&lg.classList.contains('open')){ const r=lg.getBoundingClientRect(); if(r.width&&r.height) covers.push(r); }
   for(const r of covers){
     if(r.bottom<=m.top||r.top>=m.bottom||r.right<=m.left||r.left>=m.right) continue;
     if(r.right-r.left>=m.width*.8) out.bottom=Math.max(out.bottom, m.bottom-Math.max(r.top,m.top));   // 아래에서 올라온 시트
@@ -2266,13 +2270,13 @@ function panToVisible(lat,lng,minZoom){
   ME().panTo(lat,lng,minZoom,mapCoverUsable(c)? c : undefined);
 }
 /** 시트 높이가 바뀌면 앱이 마지막으로 맞춘 보기를 새 여백으로 다시 맞춘다 — 전환(.22s)이 끝난 뒤에 */
-function refitAfterSheet(){
+function refitAfterSheet(now){
   clearTimeout(refitT);
   refitT=setTimeout(()=>{
     const v=lastMapView; if(!v||!ME().ready()) return;
     if(v.pts) ME().fit(v.pts, mapFitPadding(v.pad), v.maxZoom);
     else { const c=mapCoveredEdges(); ME().panTo(v.lat,v.lng,0,mapCoverUsable(c)? c : undefined); }
-  },260);
+  },now?0:260);
 }
 // 여행 진입 시 포커스 — 칩이 '전체'이므로 지도도 전체다(2026-10-03 UX 검토: 칩은 '전체'인데 지도는 Day 1에만 맞춰
 // 다른 날 핀이 화면 밖이었다). 일자를 보고 있으면 그 일자.
@@ -2712,6 +2716,13 @@ function renderMenuBadges(){
     more.setAttribute('aria-label', parts.length? `메뉴 · ${parts.join(' · ')}` : '메뉴');
   }
 }
+// 범례는 접힌 채로 시작한다(2026-12-29 UX 점검). 일자 범례는 위쪽 Day 칩과 같은 일을 하는데 14일 샘플에서 지도
+// 오른쪽 아래를 통째로 덮어, 하루만 볼 때 그 날의 핀이 범례 밑에 숨었다. 펴면 그만큼을 지도 맞춤 여백에 넣는다.
+let legendOpen=false;
+/** 하루 비용 내역을 펴 둔 날 — 다시 그려도 남는다 @type {Set<number>} */
+const dayCostOpen=new Set();
+/** @param {number} di @param {boolean} open */
+function dayCostToggle(di,open){ if(open) dayCostOpen.add(di); else dayCostOpen.delete(di); }
 function renderLegend(){
   let body;
   if(colorByMode()==='day'){
@@ -2723,7 +2734,14 @@ function renderLegend(){
       Object.entries(colors).map(([n,c])=>`<span class="dot" style="background:${c}"></span>${esc(n)}`).join('<br>');
   }
   // '일자 간 이동' 줄은 범례가 길어 굴러도 바닥에 붙어 있다 — 14일 샘플에서 잘려 보이지 않았다(2026-10-03 UX 검토)
-  document.getElementById('legend').innerHTML=body+'<div class="legFoot"><span style="color:var(--meta-warning)">- - -</span> 일자 간 이동</div>';
+  const host=document.getElementById('legend'), name=colorByMode()==='day'?'일자 색':'도시 색';
+  host.classList.toggle('open',legendOpen);
+  host.innerHTML=`<button type="button" class="legToggle" id="legToggle" aria-expanded="${legendOpen}" aria-controls="legBody">${legendOpen?'범례 접기':name+' 범례'}</button>`+
+    `<div class="legBody" id="legBody"${legendOpen?'':' hidden'}>`+body+'<div class="legFoot"><span style="color:var(--meta-warning)">- - -</span> 일자 간 이동</div></div>';
+  document.getElementById('legToggle').onclick=()=>{
+    legendOpen=!legendOpen; renderLegend(); refitAfterSheet(true);
+    document.getElementById('legToggle')?.focus();
+  };
   document.querySelectorAll('#legend .legDay').forEach(el=>{
     el.onclick=()=>{ const i=+el.dataset.di; setDayScope(i+1, ()=>fitDay(i)); };
   });
@@ -2957,7 +2975,9 @@ function renderSidebar(){
           // 고르지 않은 것(미구분)은 어느 쪽으로도 세지 않으므로 줄에 쓰지 않는다.
           const pay=dayPaySplit(day,di,iso);
           const paidLine=pay.length? `<div class="dist payLine" title="${escAttr('비용마다 정한 결제 상태예요. 고르지 않은 비용은 어느 쪽에도 들어가지 않아요')}">${pay.map(p=>`${p[0]} ₩${p[1].toLocaleString()}`).join(' · ')}</div>`:'';
-          return `<div class="dist" title="${escAttr('여러 날 걸친 예약(숙박·렌터카)과 연박 숙소는 날수로 나눈 하루치로 넣어요')}">💳 하루 비용 약 ₩${tot.toLocaleString()}${detail}</div>${paidLine}${itemsLine}`;
+          // 머리는 합계 한 줄이다(2026-12-29 UX 점검) — 나눈 내역과 결제 상태는 눌러서 편다. 네 줄이 같은 크기로 서 있어 첫 장소가 밀렸다.
+          if(!detail&&!paidLine) return `<div class="dist" title="${escAttr('여러 날 걸친 예약(숙박·렌터카)과 연박 숙소는 날수로 나눈 하루치로 넣어요')}">💳 하루 비용 약 ₩${tot.toLocaleString()}</div>${itemsLine}`;
+          return `<details class="dayCostMore"${dayCostOpen.has(di)?' open':''} ontoggle="dayCostToggle(${di},this.open)"><summary class="dist" onclick="event.stopPropagation()" title="${escAttr('여러 날 걸친 예약(숙박·렌터카)과 연박 숙소는 날수로 나눈 하루치로 넣어요 — 눌러서 내역 보기')}">💳 하루 비용 약 ₩${tot.toLocaleString()} <span class="dayCostCue">내역</span></summary>${detail?`<div class="dist dayCostDetail">${detail.replace(/^ <span style="opacity:.55">\(/,'').replace(/\)<\/span>$/,'')}</div>`:''}${paidLine}</details>${itemsLine}`;
         })()}
         ${carry?`<div class="spot carry" style="--c:var(--subtle)" title="전날 숙소 — 오늘 첫 일정으로 자동 이월 (탭하면 지도에서 보기 · 장소 편집의 🏠 숙소 체크로 관리)"><div class="spotMain"><span class="spotTime eta">${ic('home')}</span><button type="button" class="spotIdentity nm" onclick="focusLatLng(${+carry.lat},${+carry.lng})" title="${escAttr(carry.name)}" aria-label="${escAttr(carry.name)} 지도에서 보기"><span class="spotName">${esc(carry.name)}</span></button><span class="spotMenuSpacer" aria-hidden="true"></span></div><div class="spotMeta"><span class="spotMetaItem opt">전날 숙소</span></div></div>`:''}
         ${carEv.filter(e=>e.kind==='pickup').map(carEventRowHtml).join('')}
@@ -3511,7 +3531,7 @@ function backToTravel(){
   return true;
 }
 document.getElementById('spotAdvanced').addEventListener('toggle',e=>{
-  const badge=document.querySelector('#spotModalBg .stepBadge'); if(badge) badge.textContent=e.target.open?'상세 설정':'기본 정보';
+  const badge=document.querySelector('#spotModalBg .stepBadge'); if(badge){ badge.textContent=e.target.open?'상세 설정':'기본 정보'; badge.hidden=!e.target.open; }
 });
 document.getElementById('spotSave').onclick=()=>{
   const hadLocations=trip().days.some(day=>day.spots.some(hasLoc));
@@ -6927,9 +6947,10 @@ function renderSuggestions(di, clock){
   _adapt={di, state, res};
   // 지난 날·지난 여행은 돌아보기용이다 — 무엇을 더 넣자거나 지금 쉬자는 말은 하지 않는다
   if(v.past){
+    // 지난 여행은 위쪽 띠(#travelPeriodNote)가 이미 같은 문장을 말한다 — 한 화면에 두 번 적지 않는다
+    if(v.period.phase==='AFTER') return;
     const d=document.createElement('div'); d.className='sgEmpty';
-    d.textContent=v.period.phase==='AFTER'? jSay('suggest.afterTrip')
-                                          : jSay('suggest.past');
+    d.textContent=jSay('suggest.past');
     host.appendChild(d);
     return;
   }
@@ -6990,7 +7011,9 @@ function renderSuggestions(di, clock){
 document.getElementById('travelBtn').onclick=()=>{
   const t=trip(), clock=travelClock();
   // 기간 밖이면 가장 가까운 날(여행 전=1일차, 지난 여행=마지막 날)을 보여 주되, 화면이 그 사실을 말한다(renderTravel)
-  const period=travelPeriod(clock), di=period.dayIndex;
+  // 여행 중이 아닐 때 어느 날을 보고 있었으면 그 날로 연다(2026-12-29 UX 점검 — Day 2를 보다 눌렀는데 마지막 날이 열렸다)
+  const period=travelPeriod(clock);
+  const di=period.phase!=='DURING'&&activeDay>0&&activeDay<=t.days.length? activeDay-1 : period.dayIndex;
   // 어느 날이 오늘인지 고르는 칸이 말한다 — 다른 날을 보다가 돌아올 자리를 잃지 않게(2026-10-03 UX 검토)
   const todayIdx=period.phase==='DURING'? di : -1;
   const sel=document.getElementById('travelDay');
@@ -7048,7 +7071,7 @@ function renderTravel(di, clock){
   if(notice){
     notice.hidden=!outside;
     notice.textContent= period.phase==='BEFORE'? `여행 전이에요 · D-${period.daysUntil} — 일정을 미리 볼 수 있고, 다녀옴 표시는 여행 중에 할 수 있어요`
-                      : period.phase==='AFTER'? '지난 여행이에요 — 일정을 돌아볼 수 있어요' : '';
+                      : period.phase==='AFTER'? jSay('suggest.afterTrip') : '';   // 아래 제안 칸이 같은 말을 또 하지 않는다
   }
   const listTitle=document.getElementById('travelListTitle'); if(listTitle) listTitle.textContent=v.isToday?'오늘 일정':'이 날 일정';
   const list=document.getElementById('travelList'); list.innerHTML='';
@@ -9280,9 +9303,14 @@ function mobileCostLabel(){
 function renderMobilePlanActions(){
   const t=trip(), current=document.getElementById('mobileCurrentDay');
   const cl=mobileCostLabel(), costBtn=document.getElementById('mobileCosts');
-  if(costBtn.textContent!==cl.text) costBtn.textContent=cl.text;
+  // '비용 · ' 머리는 한 줄 배치(폭 380px 이상)에서 숨긴다 — 글자는 그대로라 읽는 쪽(aria-label)은 같다
+  if(costBtn.textContent!==cl.text){
+    const at=cl.text.indexOf(' · ');
+    costBtn.innerHTML=at<0? esc(cl.text) : `<span class="mobLong">${esc(cl.text.slice(0,at+3))}</span>${esc(cl.text.slice(at+3))}`;
+  }
   costBtn.setAttribute('aria-label',cl.aria);
-  current.textContent=activeDay? `Day ${activeDay} · ${t.days[activeDay-1]?.title||dateOf(activeDay-1)} ⌄` : '전체 일정 ⌄';
+  current.innerHTML=activeDay? `Day ${activeDay}<span class="mobLong"> · ${esc(t.days[activeDay-1]?.title||dateOf(activeDay-1))}</span> ⌄` : '전체<span class="mobLong"> 일정</span> ⌄';
+  current.setAttribute('aria-label',activeDay? `Day ${activeDay} · ${t.days[activeDay-1]?.title||dateOf(activeDay-1)} — 날짜 고르기` : '전체 일정 — 날짜 고르기');
   document.getElementById('mobilePrevDay').disabled=activeDay<=1;
   document.getElementById('mobileNextDay').disabled=activeDay>=t.days.length;
   document.getElementById('mobileAddSpot').hidden=readOnly();
