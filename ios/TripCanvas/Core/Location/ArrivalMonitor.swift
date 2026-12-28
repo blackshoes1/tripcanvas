@@ -218,7 +218,21 @@ final class ArrivalMonitor: NSObject, ArrivalMonitoring, CLLocationManagerDelega
         return calendar.date(bySettingHour: minutes % 1440 / 60, minute: minutes % 60, second: 0, of: targetDay)
     }
 
+    /// 다른 환경이 만든 감시 계획을 넘겨받는다(2026-12-28 검토). 구역 감시는 프로세스에 하나인데 계획은 환경마다 메모리에 있다 —
+    /// Siri로 '여행 중 안내'를 켜면 보조 환경이 계획·구역을 만들고 해제되고, 구역 이벤트는 옛 계획(또는 계획 없음)을 든
+    /// 본 환경으로 와서 버려졌다. 내가 모르는 구역의 이벤트가 오면 저장본을 다시 읽고, 그 구역이 거기 있을 때만 넘겨받는다.
+    /// ⚠️ 끈 상태(`stop()`)에서는 저장본이 없어 넘겨받지 않는다.
+    private func adoptStoredPlan(for regionID: String) {
+        guard plan?.destinations.contains(where: { $0.regionID == regionID }) != true,
+              let data = defaults.data(forKey: Self.planKey),
+              let stored = try? JSONDecoder().decode(Plan.self, from: data),
+              stored.destinations.contains(where: { $0.regionID == regionID }) else { return }
+        plan = stored
+        isRestored = true
+    }
+
     private func observe(_ region: CLRegion, arrived: Bool) {
+        adoptStoredPlan(for: region.identifier)
         guard isRestored, canMonitor, let plan, let destination = plan.destinations.first(where: { $0.regionID == region.identifier && $0.expiresAt > now() }) else { return }
         inside[region.identifier] = arrived
         let entered = plan.destinations.filter { inside[$0.regionID] == true && $0.expiresAt > now() }

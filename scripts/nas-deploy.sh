@@ -353,6 +353,20 @@ remote_target() {
   [ -n "$sha" ]
 }
 
+# ── 자동 경로는 main에 들어간 커밋만 띄운다(2026-12-28 검토) ──
+# production 태그는 main 보호 규칙(PR·필수 체크) 밖이다. 태그를 옮길 수 있는 주체가 리뷰받지 않은 커밋을 가리키게 하면
+# 5분 안에 그 커밋의 이 스크립트가 여기서 실행됐다. main의 조상인지(= main에 없는 커밋이 0개인지) GitHub에 물어 본다.
+# 0: main에 있다 · 1: main에 없는 커밋이다 · 2: 확인하지 못했다(GitHub에 닿지 못함 — 띄우지 않고 다음 차례에 다시).
+# ⚠️ 이 스크립트를 갈아 끼우기(self_update) **전에** 본다 — 뒤에 보면 검사를 뺀 스크립트가 먼저 실행된다.
+# ⚠️ 태그 보호(릴리스 워크플로만 갱신)는 GitHub ruleset의 몫이다. 이 검사는 그 뒤의 두 번째 문이다.
+target_on_main() {
+  local body ahead
+  body=$(curl -fsS --max-time 20 -H 'accept: application/vnd.github+json' "$API/compare/main...$1" 2>/dev/null || true)
+  ahead=$(printf '%s' "$body" | grep -o '"ahead_by"[[:space:]]*:[[:space:]]*[0-9][0-9]*' | head -1 | grep -o '[0-9][0-9]*$' || true)
+  [ -n "$ahead" ] || return 2
+  [ "$ahead" = 0 ]
+}
+
 # ─────────────────────────── 시작 ───────────────────────────
 mkdir -p "$DEPLOY_DIR"; touch "$LOG_FILE" 2>/dev/null || true
 
@@ -419,6 +433,18 @@ fi
 # 여기서 갈아 끼우면 이 호출은 돌아오지 않는다(새 스크립트가 이어서 배포한다).
 # ⚠️ 손 롤백(고정)은 갈아 끼우지 않고 **지금 스크립트로** 띄운다. 그 커밋의 옛 판은 고정을 모르고
 #    (멈춤 파일을 남기지 않는다), 멈춤 파일이 있으면 손 명령까지 막는다 — 배포 도구는 앞으로만 간다.
+# 손으로 고른 커밋(--sha)은 사람의 판단이라 묻지 않는다 — 비상 수동 배포·롤백이 GitHub 조회에 묶이면 안 된다.
+if [ "$MANUAL_SHA" != 1 ]; then
+  ON_MAIN=0; target_on_main "$TARGET_SHA" || ON_MAIN=$?
+  if [ "$ON_MAIN" = 1 ]; then
+    echo "production ${TARGET_SHA:0:7}는 main에 없는 커밋이라 띄우지 않는다 — 태그를 누가 옮겼는지 확인할 것. 그래도 띄우려면: $0 --sha $TARGET_SHA"
+    exit 1
+  elif [ "$ON_MAIN" != 0 ]; then
+    echo "production ${TARGET_SHA:0:7}가 main에 있는지 확인하지 못했다(GitHub에 닿지 못함) — 다음 차례에 다시"
+    exit 1
+  fi
+fi
+
 if [ "$PIN" != 1 ]; then self_update "$TARGET_SHA"; fi
 
 log "── 배포 시작: ${CURRENT_SHA:0:7}${CURRENT_SHA:+ → }${TARGET_SHA:0:7}"

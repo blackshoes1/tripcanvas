@@ -15,6 +15,24 @@ const MAX_OFFERS = 20;
 const CURS = ['KRW', 'USD', 'EUR', 'JPY', 'CNY'];
 const RATE_MAX_KEYS = 10_000;          // 표가 끝없이 자라지 않게 — 넘치면 가장 오래된 창부터 버린다
 const buckets = new Map();
+// 유료 조회의 하루 전체 상한(2026-12-28 검토). IP별 제한만 있으면 주소 몇 개를 돌려 가며 이름만 바꿔 보내는 것으로
+// 메타서치 월 한도를 몇 시간 안에 비울 수 있었다. 여기서 세는 것은 **이 인스턴스가** 오늘(UTC) 내보낸 조회 수다 —
+// 서버리스 인스턴스마다 따로 세므로 정확한 전역 상한은 아니고 피해의 크기를 묶는 값이다.
+// 로그인 사용자만 받기·공유 저장소 예산은 로그아웃 사용자의 가격 추적을 끊는 결정이라 여기서 하지 않았다.
+const DAILY_BUDGET_DEFAULT = 500;
+const spent = { day: '', count: 0 };
+function dailyBudget(env) {
+  const n = Number(env && env.HOTEL_OFFERS_DAILY_BUDGET);
+  return Number.isInteger(n) && n >= 0 ? n : DAILY_BUDGET_DEFAULT;
+}
+/** 오늘 몫이 남았으면 하나 쓰고 true. 날짜(UTC)가 바뀌면 다시 센다. */
+function spendDaily(env, now) {
+  const day = new Date(now).toISOString().slice(0, 10);
+  if (spent.day !== day) { spent.day = day; spent.count = 0; }
+  if (spent.count >= dailyBudget(env)) return false;
+  spent.count += 1;
+  return true;
+}
 // P0-2: ProviderStatus — UNCONFIGURED | AUTH_REQUIRED | CREDENTIAL_READY | CONNECTED | ERROR.
 // CONNECTED는 '실제 구현이 있고 upstream 호출이 성공한 적이 있는' 경우에만 쓴다(키 존재만으로는 CREDENTIAL_READY).
 // 서버리스 인스턴스 메모리라 cold start에서 리셋된다 — 최선 노력 관측이며, 없는 연결을 지어내지는 않는다.
@@ -358,6 +376,8 @@ function createHandler({ fetchImpl = globalThis.fetch, env = process.env, now = 
     if (!request) return send(res, 400, { error: 'invalid_request' });
     if (request.invalid) return send(res, 400, { error: request.invalid });   // 사유를 그대로 알려 화면에서 바로 고칠 수 있게
     if (request.past) return send(res, 400, { error: 'PAST_DATE' });
+    // 검증을 지난 요청만 예산을 쓴다 — 잘못된 요청으로 남의 몫을 비우지 못하게. 키가 없으면 조회가 나가지 않으니 세지 않는다
+    if (env && env.HOTEL_METASEARCH_API_KEY && !spendDaily(env, now())) return send(res, 429, { error: 'RATE_LIMIT', detail: 'daily_budget' });
 
     try {
       const result = await runSearch({ env, fetchImpl, verifiers }, request);
@@ -384,4 +404,4 @@ module.exports = createHandler();
 module.exports.createHandler = createHandler;
 module.exports.runSearch = runSearch;
 module.exports.providerHealth = providerHealth;
-module.exports._private = { validRequest, normalizeDetail, safeLink, defaultVerifiers, verifyOffers, buckets, RATE_MAX_KEYS, MATCH_MIN, resetProviderMemory: () => { metasearchOkAt = null; } };
+module.exports._private = { validRequest, normalizeDetail, safeLink, defaultVerifiers, verifyOffers, buckets, RATE_MAX_KEYS, MATCH_MIN, resetProviderMemory: () => { metasearchOkAt = null; spent.day = ''; spent.count = 0; } };

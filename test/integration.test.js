@@ -9211,3 +9211,46 @@ test('저장소: 글 입력칸은 포커스될 때 저장 한도만큼 길이 �
   assert.match(w.document.getElementById('toast').textContent, /개까지 저장돼요/);
   w.close();
 });
+
+test('후보 넣기: 날짜 목록이 떠 있는 사이 여행 문서가 갈려도(일행의 변경 도착) 장소는 지금 문서에 들어간다', { skip: noJsdom }, async () => {
+  const { w } = candidateScene(() => ({ data: true, error: null }));
+  try {
+    await w.eval(`scheduleCandidate({id:7,title:'카사 바트요'})`);
+    // pullTrip이 하는 일 — store의 여행 객체를 원격본으로 통째로 바꾼다
+    w.eval(`store.trips[0]=JSON.parse(JSON.stringify(store.trips[0])); store.trips[0].days[0].spots.push({name:'일행이 넣은 곳'});`);
+    pickDayOption(w, 2); await tickAsync();
+    assert.deepEqual(uxSpotNames(w, 1), ['카사 바트요'], '전에는 옛 객체에 들어가 버려지고 후보만 넣음으로 표시됐다');
+    assert.deepEqual(uxSpotNames(w, 0), ['기존', '일행이 넣은 곳'], '일행의 변경도 그대로다');
+    // 그 사이 고른 날이 없어졌으면 넣지 않고 그렇게 말한다 — 후보 표시도 하지 않는다
+    await w.eval(`scheduleCandidate({id:8,title:'몬주익'})`);
+    w.eval(`store.trips[0]=JSON.parse(JSON.stringify(store.trips[0])); store.trips[0].days.pop();`);
+    pickDayOption(w, 2); await tickAsync();
+    assert.match(uxToastText(w), /일정이 바뀌었어요/);
+    assert.equal(w.eval(`JSON.stringify(store.trips[0]).includes('몬주익')`), false);
+  } finally { w.close(); }
+});
+
+test('이야기: 늦게 끝난 다운로드가 그 뒤에 고른 트랙이나 정지를 덮지 않는다', { skip: noJsdom }, async () => {
+  const w = boot();
+  try {
+    w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
+    w.HTMLMediaElement.prototype.pause = function () {};
+    w.HTMLMediaElement.prototype.load = function () {};
+    w.URL.createObjectURL = () => 'blob:test'; w.URL.revokeObjectURL = () => {};
+    w.eval(`window.__res={}; storyBlob=(t)=>new Promise(r=>{ window.__res[t.id]=()=>r(new Blob(['x'])); });
+      renderStoryTracks=()=>{}; renderStorySave=()=>{};
+      window.__st={textContent:''}; window.__p={id:'p',name:'장소',tracks:[]};
+      window.__a={id:'a',title:'A'}; window.__b={id:'b',title:'B'};
+      playStoryTrack(__p,__a,__st); playStoryTrack(__p,__b,__st);`);
+    w.eval(`__res.b()`); await tickAsync();
+    assert.equal(w.eval(`storyNow&&storyNow.track.id`), 'b');
+    w.eval(`__res.a()`); await tickAsync();
+    assert.equal(w.eval(`storyNow&&storyNow.track.id`), 'b', '먼저 누른 A가 늦게 받아져도 듣던 B를 가로채지 않는다');
+    assert.match(w.eval(`__st.textContent`), /B/);
+    // 불러오는 중에 멈추면 받아진 뒤에도 재생이 시작되지 않는다
+    w.eval(`playStoryTrack(__p,__a,__st); stopStory();`);
+    w.eval(`__res.a()`); await tickAsync();
+    assert.equal(w.eval(`storyNow`), null);
+    assert.equal(w.document.getElementById('storyBar').hidden, true);
+  } finally { w.close(); }
+});

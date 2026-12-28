@@ -3,12 +3,14 @@
 import { errorResponse, ApiError } from '@/server/api/errors';
 import { getNewAuth } from '@/server/auth/instance';
 import { getEnv } from '@/server/config/env';
+import { withClientAddress } from '@/server/auth/clientAddress';
 import { exchangeSocialLogin, finishSocialLogin, startSocialLogin } from '@/server/auth/socialHandoff';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-async function handle(request: Request): Promise<Response> {
+async function handle(incoming: Request): Promise<Response> {
+  const request = withClientAddress(incoming);   // 요청 제한이 쓸 주소를 서버가 정한다 — 클라이언트가 보낸 값은 지운다
   const newAuth = getNewAuth();
   if (!newAuth) return Promise.resolve(errorResponse(new ApiError('NOT_FOUND', { message: '자체 로그인이 아직 켜져 있지 않아요.' })));
   const env = getEnv();

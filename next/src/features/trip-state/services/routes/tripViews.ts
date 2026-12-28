@@ -125,12 +125,15 @@ export function createTripViewsHandlers(kit: HandlerKit) {
         gateway.listSentNotificationKeys(tripId, clock.todayISO).catch((): string[] => [])
       ]);
 
-      const arrival = await arrivedActivityFor(gateway, row, url, clock);
+      // 서버 워커와 같은 구간 캐시로 계산한다(2026-12-28 검토). 전에는 여기만 캐시 없이 직선 추정이라 같은 문서·같은 시각에
+      // 워커는 도로, 앱은 추정으로 잠금화면을 그려 내용과 stateVersion이 번갈아 바뀌었다. /today(`todayFor`)와 같은 읽기다.
+      const legs = await legCacheFor(row.data, resolveDayIndex(row.data, clock.todayISO, dayIndex), gateway.userId);
+      const arrival = await arrivedActivityFor(gateway, row, url, clock, legs.cache);
       const response = buildTravelState({
         tripId, trip: row.data, revision: row.revision, updatedAt: row.updated_at,
         role: row.role, memberCount: row.member_count,
         todayISO: clock.todayISO, nowMinutes: clock.nowMinutes, dayIndex, dismissed,
-        generatedAt: now().toISOString(),
+        generatedAt: now().toISOString(), legCache: legs.cache,
         ...arrival,
         travelMode: url.searchParams.get('travelMode') === '1',
         suppressUntilMinutes: readMinutes(url.searchParams.get('suppressUntil')),

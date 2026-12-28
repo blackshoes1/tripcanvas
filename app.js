@@ -1318,7 +1318,11 @@ function syncStoryBar(){
   bar.hidden=!storyNow || !!(dialog&&dialog.open);
   if(storyNow) document.getElementById('storyBarTitle').textContent=`${storyNow.place.name} · ${storyNow.track.title}`;
 }
+// 재생 요청 번호 — 늦게 끝난 다운로드가 그 뒤에 고른 트랙·정지를 덮지 않게 한다(2026-12-28 검토).
+// 느린 회선에서 A를 누르고 기다리다 B를 듣는 중 A가 다 받아지면 B가 끊기고 A가 시작됐고, ✕로 멈춘 뒤에도 재생이 시작됐다.
+let storyPlaySeq=0;
 window.stopStory=()=>{
+  storyPlaySeq++;
   const audio=document.getElementById('storyAudio');
   audio.pause(); audio.removeAttribute('src'); audio.load();
   if(storyObjectUrl){ URL.revokeObjectURL(storyObjectUrl); storyObjectUrl=''; }
@@ -1326,10 +1330,12 @@ window.stopStory=()=>{
 };
 async function playStoryTrack(place, track, statusEl){
   const audio=document.getElementById('storyAudio');
+  const seq=++storyPlaySeq;
   if(storyNow&&storyNow.place.id===place.id&&storyNow.track.id===track.id){ audio.play().catch(()=>{}); return; }
   statusEl.textContent='불러오는 중…';
   try{
     const blob=await storyBlob(track);
+    if(seq!==storyPlaySeq) return;   // 그 사이 다른 트랙을 골랐거나 멈췄다 — 받은 것은 저장만 되고 재생은 넘겨받지 않는다
     if(storyObjectUrl) URL.revokeObjectURL(storyObjectUrl);
     storyObjectUrl=URL.createObjectURL(blob);
     audio.src=storyObjectUrl;
@@ -1341,6 +1347,7 @@ async function playStoryTrack(place, track, statusEl){
     renderStoryTracks(place);
     renderStorySave(place);   // 들은 이야기는 담겼다 — '저장' 버튼을 그대로 두면 안 담긴 줄 안다
   }catch(e){
+    if(seq!==storyPlaySeq) return;   // 지나간 요청의 실패로 지금 듣는 이야기의 상태 줄을 덮지 않는다
     statusEl.textContent=e&&e.message==='INTEGRITY'
       ? '음성을 끝까지 받지 못했어요. 다시 눌러 주세요.'
       : '음성을 불러오지 못했어요. 인터넷에 연결된 뒤 다시 눌러 주세요 — 한 번 들은 이야기는 오프라인에서도 들려요.';
@@ -8489,14 +8496,22 @@ function candidatePlacedDay(t,c){
 /**
  * 후보를 넣을 날을 앱 안의 목록에서 고른다 — `prompt()`에 숫자를 치던 것을 바꿨다(2026-10-16 UX 점검).
  * 보던 날이 먼저 고른 상태로 열리고, 닫으면 아무것도 바뀌지 않는다.
- * @param {string} title @param {string} hint @param {(di:number)=>void} onPick
+ * @param {string} title @param {string} hint @param {(di:number, trip:any)=>void} onPick 고른 날과 **그 순간의** 여행
  */
 function pickCandidateDay(title,hint,onPick){
   const t=store.trips.find(x=>x.id===candTripId); if(!t) return;
+  const tripId=candTripId;
   const start=Math.min(Math.max(activeDay||1,1),t.days.length)-1;
   openModePicker({title, hint, current:String(start), pickCurrent:true,
     options:t.days.map((d,i)=>({value:String(i), label:['Day '+(i+1), dateOf(i), d.title].filter(Boolean).join(' · ')})),
-    onPick:v=>onPick(+v)});
+    // 목록이 떠 있는 사이 일행의 변경이 도착하면(pull) store의 여행 객체가 통째로 갈린다 — 열 때 잡아 둔 객체에 넣으면
+    // 장소는 버려지고 후보만 '일정에 넣음'이 됐다(2026-12-28 검토). 고른 순간의 여행을 다시 찾아 넘긴다.
+    onPick:v=>{
+      if(!guardEdit()) return;
+      const now=store.trips.find(x=>x.id===tripId), di=+v;
+      if(!now||tripId!==candTripId||!now.days[di]){ toast('그 사이 일정이 바뀌었어요 — 넣을 날을 다시 골라 주세요','#b4342a'); return; }
+      onPick(di,now);
+    }});
 }
 /**
  * 장소를 일정에 넣은 **뒤에** 후보 표시(SCHEDULE)를 저장한다 — 문서 저장이 먼저고 표시가 그다음이다(iOS와 같은 규칙).
@@ -8523,8 +8538,8 @@ async function scheduleCandidate(c){
   // 장소는 이미 들어가 있고 표시만 못 한 후보 — 장소를 또 넣지 않고 표시만 다시 한다
   const placed=candidatePlacedDay(t,c);
   if(placed>=0){ await markCandidatePlaced(c,placed,`이미 Day ${placed+1}에 들어 있어서 후보 표시만 맞췄어요`); return; }
-  pickCandidateDay(`${c.title}${TC_ADAPT.josa(c.title,'을','를')} 넣을 날`,'고른 날 맨 뒤에 들어가요. 닫으면 아무것도 바뀌지 않아요.',async di=>{
-    commit(()=>{ appendCandidateSpot(t,di,c); });
+  pickCandidateDay(`${c.title}${TC_ADAPT.josa(c.title,'을','를')} 넣을 날`,'고른 날 맨 뒤에 들어가요. 닫으면 아무것도 바뀌지 않아요.',async (di,now)=>{
+    commit(()=>{ appendCandidateSpot(now,di,c); });
     await markCandidatePlaced(c,di,'일정에 넣었어요');
   });
 }
@@ -8541,8 +8556,8 @@ async function splitCandidate(c){
   const doneMsg='같은 시간에 나란히 넣었어요 — 끝나면 합류해요';
   const placed=candidatePlacedDay(t,c);
   if(placed>=0){ await markCandidatePlaced(c,placed,doneMsg); return; }
-  pickCandidateDay('자유시간으로 나눠 넣을 날',plan.text,async di=>{
-    commit(()=>{ plan.spots.forEach(sp=>t.days[di].spots.push(sp)); });
+  pickCandidateDay('자유시간으로 나눠 넣을 날',plan.text,async (di,now)=>{
+    commit(()=>{ plan.spots.forEach(sp=>now.days[di].spots.push(sp)); });
     await markCandidatePlaced(c,di,doneMsg);
   });
 }

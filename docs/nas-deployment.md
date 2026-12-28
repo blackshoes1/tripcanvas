@@ -240,6 +240,11 @@ production 태그 : 6549b93…        ← GitHub이 배포하라고 정한 커�
 답한다(`degradedReasons: ["deploy"]`). 저장은 멀쩡하므로 503이 아니다 — 새벽에 깨우지 않는다.
 끄려면 `TC_WATCH_REPO=`(빈 값), 기준 시간은 `TC_WATCH_DEPLOY_MAX_AGE_MIN`.
 
+**자동 경로는 main에 들어간 커밋만 띄운다**(2026-12-28). `production` 태그는 main 보호 규칙 밖이라, 태그가 main에 없는 커밋을 가리키면
+`nas-deploy.sh`가 그 커밋의 스크립트로 갈아 끼우기 **전에** 멈추고 `main에 없는 커밋이라 띄우지 않는다`를 남긴다(GitHub `compare/main...<SHA>`의
+`ahead_by`가 0이어야 한다). 확인하지 못하면(GitHub에 닿지 못함) 띄우지 않고 다음 차례에 다시 본다. 손으로 준 `--sha`는 묻지 않는다.
+⚠️ 이것은 두 번째 문이다 — 태그 자체의 보호(릴리스 워크플로만 `refs/tags/production`을 갱신)는 GitHub ruleset에서 따로 걸어야 하고, 아직 걸려 있지 않다.
+
 밖에서 한 줄로 볼 때는:
 
 ```bash
@@ -419,6 +424,7 @@ base의 `image:`가 그대로 태그로 붙어 운영이 기대하는 바로 그
 | `KAKAO_REST_API_KEY` | 국내 경로(카카오내비)·국내 장소 검색. Vercel에 있는 것과 **같은 키**를 복사해 넣는다 |
 | `GOOGLE_ROUTES_API_KEY` | 해외 경로(Google Routes)용 **서버 전용** 키. 웹 키(리퍼러 제한)·iOS 키(번들 제한)는 서버에서 거절된다 |
 | `LEG_FILL_USER_DAILY` · `LEG_FILL_TOTAL_DAILY` | 위 두 키로 하는 유료 경로 조회의 하루(UTC) 상한 — 사람마다 · 서버 전체(기본 2000 · 10000). 넘으면 조회하지 않고 추정으로 답한다. `0`이면 키를 그대로 두고 유료 조회만 멈춘다. 센 값은 `leg_fill_usage`. ⚠️ **전체 상한에 닿으면 남용한 사람만이 아니라 모두의 도로가 그날(UTC) 끝까지 꺼진다** — 비용 천장을 위해 받아들인 대가다. 로그 `경로 조회 하루 예산에 닿았다`가 보이면 `leg_fill_usage`에서 많이 쓴 `user:` 갈래를 확인한다 |
+| `HOTEL_OFFERS_DAILY_BUDGET` | 호텔 시세 프록시(`/api/hotel-offers`)가 하루(UTC)에 내보내는 유료 조회의 상한(기본 500). **인스턴스마다 따로 센다** — 정확한 전역 상한이 아니라 피해의 크기를 묶는 값이다. 넘으면 429 `RATE_LIMIT`(`detail: daily_budget`). Vercel 함수와 NAS의 Next 어댑터가 같은 코드를 쓰므로 양쪽 환경 변수에 적는다 |
 | `BACKUP_DIR` · `BACKUP_KEEP_DAYS` | 덤프 위치 · 보관 일수. ⚠️ **DB와 다른 볼륨**이어야 한다 — DB는 `/volume1`에 있으므로 `/volume2/...`를 쓴다(§60) |
 | `BACKUP_MAX_AGE_HOURS` | `/api/health`가 `ops_backup_runs`의 마지막 성공을 이 시간과 비교한다(기본 26). 넘으면 DEGRADED |
 | `TC_READ_ONLY` | 점검(읽기 전용) 모드. **전환 직전 write freeze에만** `1`. 쓰기 라우트가 503 `MAINTENANCE` — `docs/production-cutover.md` |

@@ -307,3 +307,21 @@ test('hotel-offers: 창이 지난 버킷은 지우고 표는 상한을 넘지 �
   for (let i = 0; i <= _private.RATE_MAX_KEYS; i++) await invoke(handler, { socket: { remoteAddress: `flood-${i}` } });
   assert.ok(_private.buckets.size <= _private.RATE_MAX_KEYS);
 });
+
+test('hotel-offers: 하루 전체 상한 — 주소를 바꿔 가며 보내도 유료 조회는 상한에서 멈추고, 날이 바뀌면 다시 센다', async () => {
+  let calls = 0, clock = Date.parse('2026-12-28T10:00:00Z');
+  const handler = createHandler({ env: { HOTEL_METASEARCH_API_KEY: 'k', HOTEL_OFFERS_DAILY_BUDGET: '2' }, now: () => clock,
+    fetchImpl: async url => { calls += 1; return fetchOK(url); } });
+  const from = ip => invoke(handler, { socket: { remoteAddress: ip } });
+  assert.equal((await from('198.51.100.1')).status, 200);
+  assert.equal((await from('198.51.100.2')).status, 200);
+  const before = calls;
+  const over = await from('198.51.100.3');
+  assert.equal(over.status, 429);
+  assert.deepEqual(over.json, { error: 'RATE_LIMIT', detail: 'daily_budget' });
+  assert.equal(calls, before, '상한을 넘으면 upstream을 부르지 않는다');
+  // 잘못된 요청은 예산을 쓰지 않는다
+  assert.equal((await invoke(handler, { body: { ...BODY, name: undefined }, socket: { remoteAddress: '198.51.100.4' } })).status, 400);
+  clock = Date.parse('2026-12-29T00:00:01Z');
+  assert.equal((await from('198.51.100.5')).status, 200, '다음 날(UTC)에는 다시 받는다');
+});

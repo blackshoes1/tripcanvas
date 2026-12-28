@@ -35,6 +35,10 @@ emit() { if [ -n "$out" ]; then cat > "$out"; else cat; fi; }
 case "$url" in
   */git/ref/tags/production)
     printf '{"ref":"refs/tags/production","object":{"sha":"%s","type":"commit"}}' "$TC_TEST_TARGET_SHA" | emit ;;
+  */compare/main...*)
+    # TC_TEST_AHEAD_BY: main에 없는 커밋 수(기본 0 = main에 있다). 'fail'이면 GitHub에 닿지 못한다
+    if [ "\${TC_TEST_AHEAD_BY:-0}" = fail ]; then exit 22; fi
+    printf '{"status":"behind","ahead_by": %s,"behind_by":3}' "\${TC_TEST_AHEAD_BY:-0}" | emit ;;
   */deploy/docker-compose.yml)
     printf 'services:\\n  api: {}\\n' | emit ;;
   */deploy/backup.sh)
@@ -525,4 +529,25 @@ echo "current=$CURRENT_SHA previous=$PREVIOUS_SHA"`;
   const old = spawnSync(BASH, ['-c', OLD_READ_STATE, 'old', join(deployDir, '.deploy-state')], { encoding: 'utf8' });
   assert.equal(old.status, 0, old.stderr);
   assert.equal(old.stdout.trim(), `current=${STALE} previous=`);
+});
+
+test('main에 없는 커밋을 가리키는 production 태그는 자동으로 띄우지 않는다 — 그 커밋의 스크립트도 실행하지 않는다', (t) => {
+  // 2026-12-28 검토: 태그는 main 보호 규칙 밖이라, 태그만 옮기면 리뷰받지 않은 커밋의 이 스크립트가 NAS에서 실행됐다
+  const marker = 'SERVED_SCRIPT_RAN';
+  const out = runDeploy(t, { env: { TC_TEST_AHEAD_BY: '2' }, serveScript: (src) => src.replace('#!/', `#!/`).replace(/\n/, `\necho ${marker}\n`) });
+  assert.equal(out.r.status, 1);
+  assert.match(out.r.stdout, /main에 없는 커밋/);
+  assert.doesNotMatch(out.r.stdout + out.r.stderr, new RegExp(marker), '갈아 끼우기 전에 멈춘다');
+  assert.doesNotMatch(readFileSync(out.script, 'utf8'), new RegExp(marker));
+});
+
+test('main에 있는지 확인하지 못하면(GitHub에 닿지 못함) 띄우지 않고 다음 차례를 기다린다', (t) => {
+  const out = runDeploy(t, { env: { TC_TEST_AHEAD_BY: 'fail' } });
+  assert.equal(out.r.status, 1);
+  assert.match(out.r.stdout, /확인하지 못했다/);
+});
+
+test('손으로 고른 커밋(--sha)은 main 확인 없이 띄운다 — 비상 배포가 GitHub 조회에 묶이지 않는다', (t) => {
+  const out = runDeploy(t, { args: ['--sha', STALE], env: { TC_TEST_AHEAD_BY: '2' } });
+  assert.equal(out.r.status, 0, out.r.stderr);
 });
