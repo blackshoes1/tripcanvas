@@ -3,6 +3,10 @@ on:
   pull_request:
   # main 푸시의 게이트는 release.yml이 이 워크플로를 **불러서** 돌린다(두 번 돌지 않게 push 트리거는 없다).
   workflow_call:
+# 게이트 잡의 토큰은 읽기만 한다(2026-12-28 검토). 적지 않으면 저장소 기본값에 맡겨지는데 그 설정은 코드 밖이다 —
+# 쓰기로 열려 있으면 오염된 의존성의 설치 스크립트가 이 토큰으로 `production` 태그를 옮길 수 있다.
+permissions:
+  contents: read
 # ⚠️ shell을 적지 않은 run 스텝은 `bash -e {0}`로 돈다 — **pipefail이 꺼져 있다.** 그러면
 #    `npm audit … | tee audit.log`의 종료 코드는 tee의 0이라, 취약점이 있어도 감사가 초록이고
 #    RLS 테스트가 실패해도 다음 줄로 넘어간다(2026-10-02 리뷰에서 드러났다). `shell: bash`는
@@ -16,6 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # 뒤 단계가 .git/config에서 토큰을 읽지 못하게
       - uses: actions/setup-node@v4
         with:
           # Node 20은 2026-04-30에 지원이 끝났다. next 잡·운영 이미지(node:22-alpine)와 같은 22로 돈다
@@ -80,6 +86,8 @@ jobs:
         working-directory: next
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # 뒤 단계가 .git/config에서 토큰을 읽지 못하게
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -144,6 +152,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # 뒤 단계가 .git/config에서 토큰을 읽지 못하게
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -163,6 +173,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # 뒤 단계가 .git/config에서 토큰을 읽지 못하게
       - uses: docker/setup-buildx-action@v3
       - name: api 이미지(runtime)
         uses: docker/build-push-action@v6

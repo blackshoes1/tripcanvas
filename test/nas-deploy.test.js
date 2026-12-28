@@ -551,3 +551,16 @@ test('손으로 고른 커밋(--sha)은 main 확인 없이 띄운다 — 비상 
   const out = runDeploy(t, { args: ['--sha', STALE], env: { TC_TEST_AHEAD_BY: '2' } });
   assert.equal(out.r.status, 0, out.r.stderr);
 });
+
+test('.env는 제자리에서 덮어쓰지 않는다 — 같은 디렉터리에서 고쳐 쓴 뒤 바꾸고, 직전 본을 .rollback에 둔다', (t) => {
+  const out = runDeploy(t, {});
+  assert.equal(out.r.status, 0, out.out);
+  assert.match(out.envText, new RegExp(`^TC_IMAGE_TAG=${TARGET}$`, 'm'));
+  assert.match(out.envText, new RegExp(`^POSTGRES_PASSWORD=${SECRET}$`, 'm'), '비밀 줄은 그대로다');
+  const before = readFileSync(join(out.deployDir, '.rollback', '.env'), 'utf8');
+  assert.match(before, /^TC_IMAGE_TAG=$/m, '직전 본이 남는다');
+  assert.match(before, new RegExp(`^POSTGRES_PASSWORD=${SECRET}$`, 'm'));
+  const { readdirSync } = require('node:fs');
+  assert.deepEqual(readdirSync(out.deployDir).filter((f) => /^\.env\./.test(f)), [], '임시 파일을 남기지 않는다');
+  assert.doesNotMatch(out.out, new RegExp(SECRET), '비밀을 찍지 않는다');
+});

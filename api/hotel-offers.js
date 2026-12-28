@@ -176,7 +176,7 @@ function serpapiAdapter(env, fetchImpl) {
         let msg = '';
         try { const parsed = JSON.parse(raw); msg = String(parsed.error || parsed.message || ''); }
         catch (_) { msg = String(raw || ''); }
-        msg = msg.replace(/s+/g, ' ').trim().slice(0, 200);
+        msg = msg.replace(/\s+/g, ' ').trim().slice(0, 200);   // 공백 정리 — `/s+/`로 적혀 글자 s가 지워졌고 오류 분류가 빗나갔다
         const stage = params.property_token ? 'detail' : 'search';   // 어느 단계에서 막혔는지가 원인 특정에 결정적
         console.log('[hotel-offers] upstream ' + upstream.status + ' (' + stage + '):', msg.slice(0, 160));
         // 본문에 사유가 있으면 그걸로 분류한다(상태코드만으로는 RATE_LIMIT·AUTH를 놓친다)

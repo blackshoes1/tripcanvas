@@ -325,3 +325,11 @@ test('hotel-offers: 하루 전체 상한 — 주소를 바꿔 가며 보내도 �
   clock = Date.parse('2026-12-29T00:00:01Z');
   assert.equal((await from('198.51.100.5')).status, 200, '다음 날(UTC)에는 다시 받는다');
 });
+
+test('hotel-offers: upstream 오류 문구는 공백만 정리한다 — 글자 s를 지워 분류가 빗나가지 않게', async () => {
+  const handler = createHandler({ env: { HOTEL_METASEARCH_API_KEY: 'k' },
+    fetchImpl: async () => ({ ok: false, status: 400, text: async () => JSON.stringify({ error: "Google Hotels hasn't  returned any\nresults for this query." }) }) });
+  const out = await invoke(handler);
+  assert.match(out.json.detail, /Google Hotels hasn't returned any results for this query\./);
+  assert.equal(out.json.error, 'PROPERTY_NOT_FOUND');
+});

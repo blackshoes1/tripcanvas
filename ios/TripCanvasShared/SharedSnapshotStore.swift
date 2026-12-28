@@ -19,6 +19,7 @@ enum SharedStore {
     private static let activityKey = "liveactivity.state.v1"
     private static let accountKey = "account.owner.v1"
     private static let travelModeKey = "travelmode.state.v1"
+    private static let shareOwnerKey = "sharequeue.owner.v1"
 
     private static var defaults: UserDefaults? { UserDefaults(suiteName: appGroupId) }
 
@@ -64,6 +65,17 @@ enum SharedStore {
     static func prepare(accountID: String?) {
         if accountID == nil || defaults?.string(forKey: accountKey) != accountID { clear() }
         defaults?.set(accountID, forKey: accountKey)
+        // 받은 자료(공유 대기열)도 계정을 따른다(2026-12-28 검토). 전에는 A가 공유해 둔 예약 메일 원문이 로그아웃 뒤
+        // B의 받은 자료에 그대로 떴고, B가 저장하면 A의 예약이 B의 여행에 들어갔다.
+        guard let accountID else { return }   // 로그아웃만으로는 지우지 않는다 — 같은 사람이 다시 들어오면 이어진다
+        if shouldClearShareQueue(owner: defaults?.string(forKey: shareOwnerKey), accountID: accountID) { ShareQueue.clear() }
+        defaults?.set(accountID, forKey: shareOwnerKey)
+    }
+
+    /// 대기열을 마지막으로 쓴 계정과 **다른 계정**이 들어왔을 때만 비운다. 주인을 모르면(첫 로그인 전에 공유한 것) 둔다.
+    static func shouldClearShareQueue(owner: String?, accountID: String) -> Bool {
+        guard let owner else { return false }
+        return owner != accountID
     }
 
     static func clear() {

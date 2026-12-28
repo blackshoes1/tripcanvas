@@ -1372,11 +1372,18 @@ function renderStoryTracks(place){
     list.appendChild(b);
   }
 }
+let storySaveSeq=0, storySaving='';   // storySaving: 지금 저장이 도는 장소의 id
 async function renderStorySave(place){
   const box=document.getElementById('storySave'); if(!box) return;
+  // 저장이 도는 동안에는 다시 그리지 않는다 — 한 편을 재생하면 '저장 중 2/9'가 지워지고 새 저장 버튼이 떴다.
+  if(storySaving===place.id) return;   // 다른 장소를 열었으면 그 장소 것은 그린다
+  // 겹쳐 불리면(창을 열자마자 트랙을 누름) 가장 최근 호출만 그린다 — 둘 다 그려 버튼·안내가 두 벌이 됐다(2026-12-28 검토).
+  const seq=++storySaveSeq;
   box.replaceChildren();
   const total=place.tracks.length, saved=await storySavedCount(place);
+  if(seq!==storySaveSeq) return;
   if(!window.document || storyPlace(place.id)!==place || !document.getElementById('storyDialog').open) return;   // 기다리는 사이에 닫았거나 카탈로그가 바뀌었다
+  box.replaceChildren();
   if(saved===total){ box.appendChild(storyEl('p','storySaved','✓ 오프라인에서도 들을 수 있어요')); return; }
   if(!('caches' in window)){ box.appendChild(storyEl('p','hint','이 브라우저에서는 오프라인 저장을 쓸 수 없어요. 들을 때마다 인터넷이 필요해요.')); return; }
   const b=storyEl('button','btn',`이 장소 이야기 저장 · 약 ${TC_STORIES.sizeText(TC_STORIES.storyBytes(place))}`);
@@ -1385,10 +1392,13 @@ async function renderStorySave(place){
   b.onclick=async()=>{
     b.disabled=true;
     let ok=0, fail=0;
-    for(const t of place.tracks){
-      b.textContent=`저장 중 ${ok+fail+1}/${total}`;
-      try{ await storyBlob(t); ok++; }catch(_){ fail++; }
-    }
+    storySaving=place.id;
+    try{
+      for(const t of place.tracks){
+        b.textContent=`저장 중 ${ok+fail+1}/${total}`;
+        try{ await storyBlob(t); ok++; }catch(_){ fail++; }
+      }
+    }finally{ if(storySaving===place.id) storySaving=''; }
     if(fail){ b.disabled=false; b.textContent='다시 저장하기'; note.textContent=`${fail}편을 저장하지 못했어요. 인터넷 연결을 확인한 뒤 다시 눌러 주세요.`; }
     else renderStorySave(place);
   };
@@ -5752,9 +5762,13 @@ function joinTokenFromHash(hash){
   }else if(h.startsWith('#reset=')){
     // 재설정 메일의 링크 — 토큰만 들고 온다. 새 비밀번호는 여기서 받아 서버가 검증한다.
     arrivedByLink=true;
-    pendingResetToken=decodeURIComponent(h.slice(7));
-    history.replaceState(null,'',location.pathname);   // 토큰을 주소창·기록에 남기지 않는다
-    setTimeout(openResetModal,0);
+    history.replaceState(null,'',location.pathname);   // 토큰을 주소창·기록에 남기지 않는다 — 읽기 전에 지운다(읽다 죽어도 남지 않게)
+    // 메일·메신저가 끝을 자르거나 %를 덧붙인 링크(`#reset=abc%`)는 디코딩이 예외를 던진다 — 최상위 스크립트라
+    // 잡지 않으면 그 뒤의 앱 초기화가 통째로 멈춰 빈 화면만 남았다(2026-12-28 검토).
+    let resetToken='';
+    try{ resetToken=decodeURIComponent(h.slice(7)); }catch(_){ resetToken=''; }
+    if(resetToken){ pendingResetToken=resetToken; setTimeout(openResetModal,0); }
+    else setTimeout(()=>toast('재설정 링크가 올바르지 않아요 — 로그인 창에서 재설정을 다시 요청해 주세요','#b4342a'),400);
   }else if(h==='#verified=1'){
     // 가입 확인을 마치고 돌아온 길.
     // ⚠️ **성공만 이 해시로 오는 것이 아니다.** 확인이 실패해도 better-auth는

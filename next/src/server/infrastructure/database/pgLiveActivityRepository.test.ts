@@ -37,6 +37,21 @@ describe('Live Activity 등록은 로그인 세션에 묶이고 종료·토큰 �
     expect(await repo.register(input())).toBe('ended');
     expect((await row()).pushToken).toBeNull();
   });
+  it('아무 activityId로 종료를 되풀이해도 종료 기록은 사람마다 최근 것만 남는다', async () => {
+    for (let i = 0; i < 60; i++) {
+      await repo.stop({ userId: U, deviceId: 'd', activityId: `junk-${i}`, sessionId: 'session', now: new Date(now.getTime() + i * 1000) });
+    }
+    const rows = await db.db.select().from(liveActivitySubscriptions);
+    expect(rows.length).toBe(50);
+    expect(rows.some((r) => r.activityId === 'junk-59')).toBe(true);
+    expect(rows.some((r) => r.activityId === 'junk-0')).toBe(false);
+    // 살아 있는 등록은 지우지 않는다
+    expect(await repo.register(input({ activityId: 'live' }))).toBe('registered');
+    for (let i = 60; i < 120; i++) {
+      await repo.stop({ userId: U, deviceId: 'other', activityId: `junk-${i}`, sessionId: 'session', now: new Date(now.getTime() + i * 1000) });
+    }
+    expect((await db.db.select().from(liveActivitySubscriptions)).some((r) => r.activityId === 'live' && !r.endedAt)).toBe(true);
+  });
   it('worker가 종료한 활동은 같은 날 늦은 토큰이나 다음 tick으로 부활하지 않는다', async () => {
     await repo.register(input());
     const [claimed] = await repo.claimDue(now, 1);
