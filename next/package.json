@@ -48,7 +48,7 @@
     "eslint": "^9.34.0",
     "eslint-config-next": "16.4.2",
     "typescript": "^5.9.2",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "vitest": "4.1.12"
   },
   "overrides": {
