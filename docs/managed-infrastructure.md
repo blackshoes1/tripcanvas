@@ -160,6 +160,7 @@ NAS의 새 역할(우선순위대로): **① 오프사이트 백업 목적지 �
 | `REALTIME_HEALTH_URL` | api | 사이드카 `/health` 내부 주소 — `/api/health`의 realtime 구성요소 |
 | `BACKUP_MAX_AGE_HOURS` | api | `ops_backup_runs` 최신성 판정(기본 26). 비우면 검사 안 함 |
 | `TC_READ_ONLY` | api | 점검(읽기 전용) 모드. 전환 직전에만 `1` |
+| `TC_SUPABASE_AUTH` | api · realtime | 비우면 Supabase 토큰도 받는다(전환기 기본). `off`면 자체 Auth 세션만 받는다 — **두 프로세스에 같은 값.** 자체 Auth가 꺼져 있으면 무시한다. 옛 Supabase 세션을 쓰는 앱이 남아 있지 않은지 확인한 뒤에만 켠다 |
 | `TC_MIGRATION_*` | api · realtime | 넷 다 `NEW_BACKEND`. 의미는 "PostgreSQL 저장소 기반 새 backend"이지 호스팅 위치가 아니다 |
 | `KAKAO_REST_API_KEY` · `GOOGLE_ROUTES_API_KEY` | api | 서버 전용 키. 없으면 그 기능만 미연결 |
 | `SMTP_*` · `MAIL_FROM` | api | 메일 |

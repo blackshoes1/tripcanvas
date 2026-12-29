@@ -73,19 +73,12 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      # xcodebuild가 읽을 수 있게 파일로 둔다. 러너는 실행마다 폐기되지만
-      # 그래도 작업이 끝나면 지운다.
-      - name: Write App Store Connect API key
-        run: |
-          mkdir -p ~/private_keys
-          printf '%s' "${{ secrets.APPSTORE_PRIVATE_KEY }}" \
-            > ~/private_keys/AuthKey_${{ secrets.APPSTORE_KEY_ID }}.p8
-          chmod 600 ~/private_keys/*.p8
-
       # archive의 개발용 프로파일 발급은 피하고, 요청 권한은 다음 단계에서 임시 서명에 넣는다.
       # export가 필요한 권한을 유지하도록 unsigned archive에 임시 서명을 추가한다.
       - name: Archive (unsigned)
         working-directory: ios
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           xcodebuild archive \
             -project TripCanvas.xcodeproj \
@@ -94,7 +87,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/TripCanvas.xcarchive" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
-            DEVELOPMENT_TEAM=${{ secrets.APPLE_TEAM_ID }} \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CURRENT_PROJECT_VERSION=${{ github.run_number }}
 
       - name: Preserve and verify archive entitlements
@@ -102,6 +95,8 @@ jobs:
 
       # 실제 배포 서명된 IPA를 먼저 검사한다. 검사한 파일을 다시 export하거나 묶지 않고 올린다.
       - name: Export options
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           umask 077
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
@@ -110,12 +105,26 @@ jobs:
           <plist version="1.0"><dict>
             <key>method</key><string>app-store-connect</string>
             <key>destination</key><string>export</string>
-            <key>teamID</key><string>${{ secrets.APPLE_TEAM_ID }}</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
             <key>signingStyle</key><string>automatic</string>
             <key>uploadSymbols</key><true/>
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict></plist>
           PLIST
+
+      # 키는 **서명 직전에** 디스크에 쓴다(2026-12-29 검토). 전에는 아카이브(SPM 의존성 해석·빌드 스크립트가 도는 단계)
+      # 앞에서 써서, 의존성에 섞여 든 코드가 Admin 권한 키를 읽을 수 있었다. 아카이브는 서명하지 않으므로 키가 필요 없다.
+      # 값은 `${{ }}`로 셸 코드에 끼우지 않고 env로 넘긴다 — 치환은 셸이 보기 전에 일어난다.
+      # 러너는 실행마다 폐기되지만 그래도 작업이 끝나면 지운다(맨 아래 Remove API key).
+      - name: Write App Store Connect API key
+        env:
+          P8: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+        run: |
+          umask 077
+          mkdir -p "$HOME/private_keys"
+          printf '%s' "$P8" > "$HOME/private_keys/AuthKey_${APPSTORE_KEY_ID}.p8"
+          chmod 600 "$HOME/private_keys/AuthKey_${APPSTORE_KEY_ID}.p8"
 
       - name: Export distribution-signed IPA
         env:
@@ -129,9 +138,9 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath ~/private_keys/AuthKey_${{ secrets.APPSTORE_KEY_ID }}.p8 \
-            -authenticationKeyID ${{ secrets.APPSTORE_KEY_ID }} \
-            -authenticationKeyIssuerID ${{ secrets.APPSTORE_ISSUER_ID }} > "$RUNNER_TEMP/export.log" 2>&1; then
+            -authenticationKeyPath "$HOME/private_keys/AuthKey_${APPSTORE_KEY_ID}.p8" \
+            -authenticationKeyID "$APPSTORE_KEY_ID" \
+            -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID" > "$RUNNER_TEMP/export.log" 2>&1; then
             echo "배포 서명된 IPA 생성 완료"
           else
             status=$?

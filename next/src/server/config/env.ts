@@ -50,6 +50,11 @@ export interface ServerEnv {
   legFillLimits: LegFillLimits;
   /** 자체 Auth를 켤 수 있는가 — 비밀과 DB가 둘 다 있어야 한다 */
   newAuthEnabled: boolean;
+  /**
+   * Supabase 토큰을 받아들이는가. 기본은 받는다(전환기). `TC_SUPABASE_AUTH=off`이고 자체 Auth가 켜져 있을 때만 끈다 —
+   * 자체 Auth 없이 끄면 아무도 로그인하지 못하므로 그 조합은 무시하고 경고한다.
+   */
+  supabaseAuthEnabled: boolean;
   socialProviders: SocialProviders;
   registry: MigrationRegistry;
 }
@@ -86,6 +91,12 @@ export function parseEnv(env: Record<string, string | undefined>, warn?: (m: str
     authSecret = rawSecret;
   }
 
+  const newAuthEnabled = !!authSecret && !!databaseUrl;
+  const supabaseOff = /^(off|false|0)$/i.test((env.TC_SUPABASE_AUTH ?? '').trim());
+  if (supabaseOff && !newAuthEnabled) {
+    notify('TC_SUPABASE_AUTH=off지만 자체 Auth가 꺼져 있다 — Supabase 토큰을 계속 받는다');
+  }
+
   return {
     databaseUrl,
     supabaseUrl: rawUrl.replace(/\/+$/, ''),
@@ -105,7 +116,8 @@ export function parseEnv(env: Record<string, string | undefined>, warn?: (m: str
     googleRoutesKey: (env.GOOGLE_ROUTES_API_KEY ?? '').trim(),
     legFillLimits: readLegFillLimits(env, notify),
     smtp: readSmtp(env),
-    newAuthEnabled: !!authSecret && !!databaseUrl,
+    newAuthEnabled,
+    supabaseAuthEnabled: !(supabaseOff && newAuthEnabled),
     socialProviders: readSocialProviders(env, notify),
     registry: readRegistry(env, warn)
   };

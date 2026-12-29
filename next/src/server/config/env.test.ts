@@ -46,6 +46,16 @@ describe('parseEnv — 자체 Auth(§57·§58)', () => {
     expect(warnings.join(' ')).toMatch(/OAUTH_NAVER/);
   });
 
+  it('Supabase 토큰은 자체 Auth가 켜져 있을 때만 끌 수 있다', () => {
+    const on = { DATABASE_URL: 'postgres://x', AUTH_SECRET: 'a'.repeat(32) };
+    expect(parseEnv(on).supabaseAuthEnabled).toBe(true);                       // 기본은 받는다
+    expect(parseEnv({ ...on, TC_SUPABASE_AUTH: 'off' }).supabaseAuthEnabled).toBe(false);
+    const warnings: string[] = [];
+    // 자체 Auth 없이 끄면 아무도 로그인하지 못한다 — 무시하고 이유를 남긴다
+    expect(parseEnv({ TC_SUPABASE_AUTH: 'off' }, (m) => warnings.push(m)).supabaseAuthEnabled).toBe(true);
+    expect(warnings.join(' ')).toMatch(/TC_SUPABASE_AUTH/);
+  });
+
   it('충분한 비밀과 DATABASE_URL이 있어야 새 Auth가 켜진다', () => {
     const secret = 'a'.repeat(32);
     expect(parseEnv({ AUTH_SECRET: secret }).newAuthEnabled).toBe(false);   // DB가 없으면 못 쓴다

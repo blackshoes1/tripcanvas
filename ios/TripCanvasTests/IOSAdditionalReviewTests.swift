@@ -169,12 +169,14 @@ final class IOSAdditionalReviewTests: XCTestCase {
 
     func testLiveActivityRecoveryReusesMatchingSystemActivityAndEndsDuplicates() {
         let existing: [LiveActivityRecovery.Existing] = [
-            .init(id: "old", tripId: "other", tripName: "다른 여행", dayLabel: "Day 1"),
-            .init(id: "keep", tripId: "t", tripName: "여행", dayLabel: "Day 2"),
-            .init(id: "duplicate", tripId: "t", tripName: "여행", dayLabel: "Day 2")]
-        XCTAssertEqual(LiveActivityRecovery.decide(existing, tripId: "t", tripName: "여행", dayLabel: "Day 2"),
+            .init(id: "old", tripId: "other"),
+            .init(id: "keep", tripId: "t"),
+            .init(id: "duplicate", tripId: "t")]
+        // 이름·날짜는 판정에 없다 — 자정을 넘겨도, 여행 이름이 바뀌어도 같은 안내를 갱신한다(뒤에서는 새로 만들 수 없다).
+        XCTAssertEqual(LiveActivityRecovery.decide(existing, tripId: "t"),
                        .init(reuseID: "keep", endIDs: ["old", "duplicate"]))
-        XCTAssertNil(LiveActivityRecovery.decide(existing, tripId: "t", tripName: "여행", dayLabel: "Day 3").reuseID)
+        XCTAssertEqual(LiveActivityRecovery.decide(existing, tripId: "none"),
+                       .init(reuseID: nil, endIDs: ["old", "keep", "duplicate"]))
         func acceptsLiveIntent<T: LiveActivityIntent>(_: T) {}
         acceptsLiveIntent(StartTravelModeIntent()); acceptsLiveIntent(StopTravelModeIntent())
     }
