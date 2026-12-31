@@ -7127,7 +7127,10 @@ function renderTravel(di, clock){
     // 숙소는 '다녀온 곳'이 아니다 — 숙소에서 하루를 시작하면 첫 물음이 '다녀온 곳을 표시해 주세요 · 호텔'이었다(2026-10-03)
     const unmarked=st.items.filter(it=>open(it)&&it.status!=='IN_PROGRESS'&&it.end<=nowMin&&!TC_ADAPT.isLodging(d.spots[it.si]));
     const lastDone=st.items.filter(it=>it.status==='COMPLETED').pop()||null;
-    const target=(st.nextItem&&st.nextItem.end>nowMin)? st.nextItem : null;
+    // 체류를 정하지 않은(0분) 곳은 도착 예정 시각 정각에 이미 끝난 것이다 — 엔진의 다음은 그 1분 동안 그곳이라,
+    // 뒤에 갈 곳이 남았는데도 이 칸이 숙소 복귀·빈칸으로 바뀌었다가 1분 뒤 돌아왔다(2026-12-29). 그때는 그다음으로 넘어간다.
+    const target=(st.nextItem&&st.nextItem.end>nowMin)? st.nextItem
+      : (st.items.filter(it=>open(it)&&it.status!=='IN_PROGRESS'&&it.depart>nowMin).sort((a,b)=>a.depart-b.depart)[0]||null);
     if(unmarked.length){
       const u=unmarked[0], sp=d.spots[u.si];
       currentBox.innerHTML=`<div class="travelKicker">${v.canMark?'다녀온 곳을 표시해 주세요':'지금쯤 지나온 곳'}</div><div class="travelPlace">${catPrefix(sp)}${esc(sp.name)}</div>`+

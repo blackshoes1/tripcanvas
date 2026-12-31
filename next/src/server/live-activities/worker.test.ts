@@ -50,6 +50,26 @@ describe('앱이 닫힌 동안 현재 일정으로 전환하는 서버 worker', 
     expect(send).not.toHaveBeenCalled();
     expect(repo.complete).toHaveBeenLastCalledWith(expect.anything(), at('11:32'), stateVersion);
   });
+  it('화면은 그대로이고 문서 버전만 오른 저장은 낮은 우선순위로 보낸다', async () => {
+    await runLiveActivityBatch({ repo, send, now: () => at('11:30') });
+    const first = vi.mocked(send).mock.calls[0][1];
+    expect(first.priority).toBeUndefined();   // 처음은 바로(10)
+    vi.mocked(repo.claimDue).mockResolvedValue([{ ...claim, lastStateVersion: first.state.stateVersion }]);
+    vi.mocked(repo.delivery).mockResolvedValue({ ...delivery, revision: 2 });   // 다른 날의 메모를 고친 저장
+    vi.mocked(send).mockClear();
+    await runLiveActivityBatch({ repo, send, now: () => at('11:31') });
+    const quiet = vi.mocked(send).mock.calls[0][1];
+    expect(quiet.priority).toBe(5);
+    expect(quiet.state.target).toMatchObject({ revision: 2 });   // 도착 보고가 쓸 문서 버전은 새로 싣는다
+    // 화면이 바뀌면 다시 바로 보낸다
+    const copy = structuredClone(delivery);
+    copy.document.days![0].spots![1].name = '이름이 바뀐 점심';
+    vi.mocked(repo.claimDue).mockResolvedValue([{ ...claim, lastStateVersion: quiet.state.stateVersion }]);
+    vi.mocked(repo.delivery).mockResolvedValue({ ...copy, revision: 3 });
+    vi.mocked(send).mockClear();
+    await runLiveActivityBatch({ repo, send, now: () => at('11:32') });
+    expect(vi.mocked(send).mock.calls[0][1].priority).toBeUndefined();
+  });
   it('전부 지난 미방문 일정도 end를 보내고 등록을 종료한다', async () => {
     await runLiveActivityBatch({ repo, send, now: () => at('13:00') });
     expect(vi.mocked(send).mock.calls[0][1]).toMatchObject({ event: 'end', staleAt: null,

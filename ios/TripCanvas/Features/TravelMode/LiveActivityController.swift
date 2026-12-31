@@ -13,15 +13,16 @@ enum LiveActivityRecovery {
     struct Existing: Equatable {
         let id: String
         let tripId: String
-        let tripName: String
-        let dayLabel: String
     }
     struct Decision: Equatable {
         let reuseID: String?
         let endIDs: [String]
     }
-    static func decide(_ existing: [Existing], tripId: String, tripName: String, dayLabel: String) -> Decision {
-        let reuse = existing.first { $0.tripId == tripId && $0.tripName == tripName && $0.dayLabel == dayLabel }?.id
+    /// 같은 여행의 안내는 이름·날짜가 달라져도 그대로 쓴다(2026-12-29 검토). 둘 다 `ContentState`(`tripName`·`dayLabel`)로
+    /// 갱신되고 화면도 그쪽을 먼저 읽는다. 전에는 자정을 넘기거나 일행이 여행 이름을 바꾸면 기존 안내를 끝내고 새로 만들었는데,
+    /// 앱이 뒤에 있으면(잠긴 채 도착 보고) 새로 만들기가 `.visibility`로 실패해 잠금화면 안내가 사라졌다.
+    static func decide(_ existing: [Existing], tripId: String) -> Decision {
+        let reuse = existing.first { $0.tripId == tripId }?.id
         return Decision(reuseID: reuse, endIDs: existing.filter { $0.id != reuse }.map(\.id))
     }
 
@@ -218,7 +219,6 @@ final class LiveActivityController: LiveActivityControlling {
         restartWhenActive = false
         let state = TripCanvasActivityAttributes.ContentState(from: response.liveActivity)
         let trip = response.today.trip
-        let dayLabel = response.liveActivity.dayLabel
         var running = Activity<TripCanvasActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
         // 이전 앱의 pushType:nil 안내는 앞에 있을 때 한 번 다시 만들어 원격 갱신에 연결한다.
         if remoteSource != nil, authorization.isAppActive {
@@ -230,8 +230,8 @@ final class LiveActivityController: LiveActivityControlling {
             running = running.filter { $0.activityState == .active || $0.activityState == .stale }
         }
         let recovery = LiveActivityRecovery.decide(running.map {
-            .init(id: $0.id, tripId: $0.attributes.tripId, tripName: $0.attributes.tripName, dayLabel: $0.attributes.dayLabel)
-        }, tripId: trip.id, tripName: trip.name, dayLabel: dayLabel)
+            .init(id: $0.id, tripId: $0.attributes.tripId)
+        }, tripId: trip.id)
         for old in running where recovery.endIDs.contains(old.id) {
             removeRemoteActivity(old.id)
             await old.end(nil, dismissalPolicy: .immediate)
@@ -240,7 +240,6 @@ final class LiveActivityController: LiveActivityControlling {
         // 종료를 기다리는 동안 다른 호출이 이미 만들었을 수 있으므로 생성 바로 전에 다시 확인한다.
         activity = Activity<TripCanvasActivityAttributes>.activities.first {
             ($0.activityState == .active || $0.activityState == .stale) && $0.attributes.tripId == trip.id
-                && $0.attributes.tripName == trip.name && $0.attributes.dayLabel == dayLabel
         }
         if let current = activity {
             isRunning = true; lastError = nil

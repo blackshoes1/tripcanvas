@@ -135,7 +135,7 @@ export function createApnsSender(config: ApnsConfig, deps: { transport?: ApnsTra
         origin: target.environment === 'sandbox' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com',
         headers: {
           ':method': 'POST', ':path': `/3/device/${target.pushToken}`, authorization: authorization(),
-          'apns-topic': TOPIC, 'apns-push-type': 'liveactivity', 'apns-priority': '10',
+          'apns-topic': TOPIC, 'apns-push-type': 'liveactivity', 'apns-priority': update.priority === 5 ? '5' : '10',
           'apns-expiration': String(expiration), 'apns-id': randomUUID(), 'content-type': 'application/json'
         }, body
       });

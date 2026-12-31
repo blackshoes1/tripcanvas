@@ -93,6 +93,9 @@ describe('ActivityKit APNs 전송', () => {
     expect(request.headers['apns-topic']).toBe('com.fromj.trip.push-type.liveactivity');
     expect(request.headers['apns-push-type']).toBe('liveactivity');
     expect(request.headers['apns-priority']).toBe('10');
+    // 화면이 그대로인 갱신은 worker가 5로 낮춰 보낸다 — 10의 시간당 예산을 쓰지 않는다
+    expect(await send(target, { ...update, priority: 5 })).toEqual({ ok: true });
+    expect(requests[1]!.headers['apns-priority']).toBe('5');
     expect(request.headers['apns-expiration']).toBe(String(update.expiresAt.getTime() / 1000));
     const { aps } = JSON.parse(request.body);
     expect(aps.timestamp).toBe(at.getTime() / 1000);

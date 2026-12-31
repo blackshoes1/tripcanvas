@@ -2636,6 +2636,18 @@ test('통합: 다녀온 곳을 표시하면 상태가 저장되고 "다음 장�
   w.close();
 });
 
+test('통합: 체류를 정하지 않은 곳의 도착 정각에도 "다음 장소"는 그다음 곳이다', { skip: noJsdom }, () => {
+  const w = boot();
+  withAdaptTrip(w, [{
+    startAt: '09:00', mode: 'car',
+    spots: [S('첫 곳', 40.41, { at: '10:00', stayMin: undefined }), S('둘째 곳', 40.42, { at: '11:00' })]
+  }], { now: 10 * 60 });
+  w.eval('renderTravel(0)');
+  // 0분 체류라 10:00 정각에 첫 곳은 이미 끝났다 — 엔진의 다음은 그 1분 동안 첫 곳이라 이 칸이 비거나 숙소 복귀로 바뀌었다
+  assert.match(w.document.getElementById('travelNext').textContent, /둘째 곳/);
+  w.close();
+});
+
 test('통합: 지연이 생기면 재구성 미리보기를 보여주고, 수락해야만 일정이 바뀐다', { skip: noJsdom }, () => {
   const w = boot();
   withAdaptTrip(w, [
