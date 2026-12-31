@@ -110,7 +110,11 @@ test('일자 카드에는 숙박·렌터카 하루치와 첫 출발일 항공 �
   await page.setViewportSize({width:1280,height:800});
   await page.goto('/');
   await page.evaluate(SEED);
-  const costs=page.locator('.dayCard .dist', {hasText:'하루 비용'});
+  // 합계는 한 줄이고 나눈 내역은 접혀 있다(2026-12-29) — 내역이 있는 날은 details, 없는 날은 줄 하나다
+  const costs=page.locator('.dayCard .dayCostMore, .dayCard div.dist', {hasText:'하루 비용'});
+  await expect(costs.nth(1).locator('.dayCostDetail')).toBeHidden();
+  await costs.nth(1).locator('summary').click();
+  await expect(costs.nth(1).locator('.dayCostDetail')).toBeVisible();
   await expect(costs.nth(1)).toContainText('₩632,000');          // 장소 12,000 + 예약 620,000 (숙박 300,000 + 렌터카 140,000 + 항공 180,000)
   await expect(costs.nth(1)).toContainText('예약·선결제 ₩620,000');
   await expect(costs.nth(3)).toContainText('₩140,000');          // 체크아웃 날 — 렌터카만

@@ -51,12 +51,12 @@ test('모바일 일정 패널은 접힘·반판·전체 3단계로 전환된다'
   await prepare(context); await page.setViewportSize({width:390,height:844}); await page.goto('/');
   const sidebar=page.locator('#sidebar');
   await expect(sidebar).toHaveAttribute('data-snap','half');
-  // 반판은 하단 동작 바(`#mobilePlanActions`) 위에서 끝나므로 화면의 60%에서 바 높이를 뺀 값이다(2026-10-05).
+  // 반판은 하단 동작 바(`#mobilePlanActions`) 위에서 끝나므로 화면의 55%에서 바 높이를 뺀 값이다(2026-10-05, 60 → 55는 2026-12-29).
   // 바를 빼지 않으면 시트 위 끝이 바만큼 밀려 지도가 38px만 보였다 — e2e/mobile-sheet-keyboard.spec.js가 그 결과를 본다
   const bar=await page.locator('#mobilePlanActions').evaluate(el=>el.getBoundingClientRect().height);
-  await expect.poll(()=>sidebar.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThan(844*.6-bar-3);
+  await expect.poll(()=>sidebar.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThan(844*.55-bar-3);
   const height=await sidebar.evaluate(el=>el.getBoundingClientRect().height);
-  expect(height).toBeLessThan(844*.6-bar+3);
+  expect(height).toBeLessThan(844*.55-bar+3);
   await page.locator('#sheetHandle').click(); await expect(sidebar).toHaveAttribute('data-snap','expanded');
   await page.locator('#sheetHandle').click(); await expect(sidebar).toHaveAttribute('data-snap','collapsed');
   await page.locator('#sheetHandle').click(); await expect(sidebar).toHaveAttribute('data-snap','half');
@@ -132,7 +132,7 @@ test('핸들 드래그는 놓은 높이에서 가장 가까운 단계로 스냅�
   const sb=page.locator('#sidebar');
   // 단계 높이는 화면 비율에서 하단 바 높이를 뺀 값이라 비율(30%/68%)로는 가를 수 없다 — 가장 가까운 단계로 붙는다(2026-10-05)
   const bar=await page.locator('#mobilePlanActions').evaluate(el=>el.getBoundingClientRect().height);
-  await expect.poll(()=>sb.evaluate((el,h)=>Math.abs(el.getBoundingClientRect().height-(innerHeight*.6-h)),bar)).toBeLessThanOrEqual(1);
+  await expect.poll(()=>sb.evaluate((el,h)=>Math.abs(el.getBoundingClientRect().height-(innerHeight*.55-h)),bar)).toBeLessThanOrEqual(1);
   const dragTo=async y=>{
     // 손잡이는 시트를 다시 그릴 때마다 새로 만들어진다 — 찾은 뒤 재기 전에 다시 그려지면 boundingBox가 null이다(2026-10-31 CI에서 첫 드래그가 그랬다)
     let b=null;
