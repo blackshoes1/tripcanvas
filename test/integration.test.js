@@ -571,7 +571,10 @@ test('통합: 마지막 분리의 모든 숙소 복귀를 조회·지도·여행
       addLine=(pts,color,opacity,dashed)=>window.drawn.push({pts,dashed});render();
       renderEnergy=()=>{};renderSuggestions=()=>{};renderDayFlow=()=>{};_adapt=null;
       renderTravel(1,{todayISO:'2030-01-01',nowMin:0});`);
-    assert.equal(w.drawn.filter(l=>l.dashed).length,2,'숙소로 향하는 두 복귀선');
+    const dashed=JSON.parse(JSON.stringify(w.drawn)).filter(l=>l.dashed);
+    assert.equal(dashed.filter(l=>l.pts.at(-1).lat===41&&l.pts.at(-1).lng===2).length,2,'숙소로 향하는 두 복귀선');
+    assert.equal(dashed.filter(l=>l.pts[0].lat===41&&l.pts[0].lng===2).length,2,'Day 보기는 전날 숙소에서 오는 두 출발선도 그린다');
+    assert.equal(dashed.length,4);
     assert.equal(w.document.querySelectorAll('#travelList .tLeg').length,4,'출발 두 구간과 복귀 두 구간');
     const playback=JSON.parse(w.eval(`JSON.stringify(animPath().filter(p=>p.breakBefore).map(p=>({from:p.from,to:p.to,mode:p.mode})))`));
     assert.equal(playback.length,4);
