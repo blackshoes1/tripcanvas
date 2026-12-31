@@ -7,13 +7,13 @@
 # 같은 커밋이 다른 운영 이미지를 만든다. 세 줄은 같은 값이어야 하고, 올리는 것은 Dependabot(`.github/dependabot.yml`)의 PR이다.
 
 # ── deps: next/의 의존성(devDependencies 포함 — drizzle-kit migrate에 필요) ──
-FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS deps
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS deps
 WORKDIR /repo/next
 COPY next/package.json next/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 # ── build: standalone 출력 ──
-FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS build
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build
 ARG TC_REVISION=unknown
 LABEL org.opencontainers.image.revision=$TC_REVISION
 WORKDIR /repo
@@ -45,7 +45,7 @@ FROM tools AS migrate
 CMD ["npx", "drizzle-kit", "migrate"]
 
 # ── runtime: 최소 이미지 ──
-FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS runtime
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runtime
 ARG TC_REVISION=unknown
 LABEL org.opencontainers.image.revision=$TC_REVISION
 # 라벨은 docker inspect로, 환경변수는 GET /api/health의 revision으로 본다 — 어떤 코드가 도는지 밖에서 알 수 있게(scripts/nas-deploy.sh)
