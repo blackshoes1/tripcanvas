@@ -485,6 +485,34 @@ test('통합: 여행 모드의 다음·목록도 비숙소 앵커와 분리 가�
   }finally{w.close();}
 });
 
+test('통합: Day 보기 지도는 전날 숙소에서 첫 장소로 오는 길을 점선으로 그리고 출발점을 표시한다', { skip: noJsdom },()=>{
+  const w=boot();
+  try{
+    w.eval(`store.trips=[normalizeTrip({id:'carry',name:'이월',start:'2026-10-01',days:[
+      {mode:'car',spots:[{name:'호텔',lat:41,lng:2,stay:true,nights:2}]},
+      {mode:'car',spots:[{name:'미술관',lat:41.01,lng:2},{name:'시장',lat:41.02,lng:2}]},
+      {mode:'car',spots:[{name:'먼 도시',lat:45,lng:9}]}]})];store.activeId='carry';
+      window.drawn=[];window.ghosts=[];window.chips=[];window.fits=[];
+      ME=()=>({ready:()=>true});setEngine=()=>{};desiredEngine=()=>'google';clearOverlays=()=>{};addPin=()=>{};
+      addLegChip=(pos,text)=>window.chips.push(text);
+      addGhostStay=(s,color,icon,title)=>window.ghosts.push({name:s.name,icon:icon||'🏠',title:title||s.name});
+      addLine=(pts,color,opacity,dashed)=>window.drawn.push({pts,dashed});
+      fitTo=(pts)=>window.fits.push(pts);
+      for(const di of [1,2]) for(const l of dayContext(di).legs) legCache[l.key]={sec:600,m:10000,est:true};
+      activeDay=2;_ovSig=null;render();`);
+    const drawn=JSON.parse(JSON.stringify(w.drawn));
+    const carry=drawn.filter(l=>l.dashed&&l.pts[0].lat===41&&l.pts.at(-1).lat===41.01);
+    assert.equal(carry.length,1,'전날 숙소 → 첫 장소 점선');
+    const ghosts=JSON.parse(JSON.stringify(w.ghosts));
+    assert.equal(ghosts.filter(g=>g.name==='호텔').length,1,'출발 숙소와 복귀 숙소가 같으면 표식은 하나다');
+    assert.equal(JSON.parse(JSON.stringify(w.chips)).length,2,'오는 길에도 소요시간 칩이 붙는다');
+    w.eval('fitDay(1)');
+    assert.equal(w.fits.at(-1).length,3,'가까운 출발 숙소는 맞춤 범위에 든다');
+    w.eval('fitDay(2)');
+    assert.equal(w.fits.at(-1).length,1,'도시를 건너온 날은 출발점을 맞춤에 넣지 않는다');
+  }finally{w.close();}
+});
+
 test('통합: 전체 지도는 전날 앵커에서 갈라지는 두 출발 구간을 모두 그린다', { skip: noJsdom },()=>{
   const w=boot();
   try{
