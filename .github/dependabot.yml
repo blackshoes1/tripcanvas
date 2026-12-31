@@ -1,0 +1,19 @@
+# 고정한 것을 올리는 길(2026-12-29) — release.yml·ci.yml의 docker/* 액션은 커밋 SHA, next/Dockerfile의 베이스 이미지는
+# 다이제스트로 고정돼 있다. 고정만 하고 올리지 않으면 보안 패치가 들어오지 않으므로 주 1회 PR로 받는다.
+# PR은 다른 PR과 같은 게이트(ci.yml)를 지나고, 사람이 merge한다 — 자동 merge는 켜지 않는다.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: chore
+  - package-ecosystem: docker
+    directory: /next
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: chore

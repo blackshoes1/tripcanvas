@@ -52,7 +52,9 @@ async function main(): Promise<void> {
     })
     : null;
   if (!selfAuth) console.log('[tripcanvas-realtime] AUTH_SECRET 없음 — Supabase 토큰만 받는다');
-  const verifier = selfAuth ? composeVerifiers(supabase, selfAuth) : supabase;
+  // API와 같은 스위치다(route-deps.ts) — 한쪽만 Supabase 토큰을 받으면 실시간만 붙거나 실시간만 안 붙는다.
+  const verifier = !selfAuth ? supabase : env.supabaseAuthEnabled ? composeVerifiers(supabase, selfAuth) : selfAuth;
+  if (selfAuth && !env.supabaseAuthEnabled) console.log('[tripcanvas-realtime] TC_SUPABASE_AUTH=off — 자체 Auth 세션만 받는다');
 
   const hub = createRealtimeHub({
     verifier,

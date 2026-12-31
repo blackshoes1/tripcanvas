@@ -79,7 +79,10 @@ const supabaseVerifier = withRemoteFallback(
   remoteSupabaseUser(env.supabaseUrl)
 );
 const newAuth = getNewAuth();
-export const verifier = newAuth ? composeVerifiers(supabaseVerifier, newAuth.verifier) : supabaseVerifier;
+// 전환이 끝나면 `TC_SUPABASE_AUTH=off`로 Supabase 토큰을 받지 않는다(2026-12-29 검토) — 그 JWT의 email은 확인 여부를
+// 보지 않고 users.email에 적혀 계정 연결의 열쇠가 된다. 자체 Auth가 없으면 끌 수 없다(env가 무시한다).
+export const verifier = !newAuth ? supabaseVerifier
+  : env.supabaseAuthEnabled ? composeVerifiers(supabaseVerifier, newAuth.verifier) : newAuth.verifier;
 /** 자체 Auth가 실제로 조립됐는가 — /api/v1/auth-config가 웹에 이 사실을 알린다(PR11) */
 export const newAuthEnabled = newAuth !== null;
 

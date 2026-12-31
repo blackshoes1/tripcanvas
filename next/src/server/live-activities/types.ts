@@ -11,6 +11,8 @@ export interface LiveActivityUpdate {
   at: Date;
   staleAt: Date | null;
   expiresAt: Date;
+  /** APNs 우선순위. 적지 않으면 10(바로). 화면에 보이는 것이 그대로면 5로 낮춘다 — 10은 시간당 예산이 있다 */
+  priority?: 5 | 10;
 }
 export type LiveActivitySendResult = { ok: true } | {
   ok: false; permanent: boolean; invalidToken?: boolean; retryAfterMs?: number; reason: string;

@@ -2636,6 +2636,18 @@ test('통합: 다녀온 곳을 표시하면 상태가 저장되고 "다음 장�
   w.close();
 });
 
+test('통합: 체류를 정하지 않은 곳의 도착 정각에도 "다음 장소"는 그다음 곳이다', { skip: noJsdom }, () => {
+  const w = boot();
+  withAdaptTrip(w, [{
+    startAt: '09:00', mode: 'car',
+    spots: [S('첫 곳', 40.41, { at: '10:00', stayMin: undefined }), S('둘째 곳', 40.42, { at: '11:00' })]
+  }], { now: 10 * 60 });
+  w.eval('renderTravel(0)');
+  // 0분 체류라 10:00 정각에 첫 곳은 이미 끝났다 — 엔진의 다음은 그 1분 동안 첫 곳이라 이 칸이 비거나 숙소 복귀로 바뀌었다
+  assert.match(w.document.getElementById('travelNext').textContent, /둘째 곳/);
+  w.close();
+});
+
 test('통합: 지연이 생기면 재구성 미리보기를 보여주고, 수락해야만 일정이 바뀐다', { skip: noJsdom }, () => {
   const w = boot();
   withAdaptTrip(w, [
@@ -6233,7 +6245,9 @@ test('통합: 여행 전·지난 여행에서는 "지금"이라 하지 않고, �
   w2.eval('renderTravel(0)');
   const btns = [...w2.document.querySelectorAll('#travelSuggest button,#travelPlan button,#travelEnergy button')].filter((b) => !b.closest('[hidden]'));
   assert.ok(!btns.some((b) => /넣기|추가|시작|가기|할게요/.test(b.textContent)), `지난 여행에 실행 버튼이 없다: ${btns.map((b) => b.textContent)}`);
-  assert.match(travelText(w2, 'travelSuggest'), /지난/);
+  // 지난 여행이라는 말은 위쪽 띠가 한 번만 한다 — 아래 제안 칸이 같은 문장을 또 적지 않는다(2026-12-29 UX 점검)
+  assert.match(w2.document.getElementById('travelPeriodNote').textContent, /지난 여행이에요.*J의 제안은/);
+  assert.doesNotMatch(travelText(w2, 'travelSuggest'), /지난 여행이에요/);
   w2.close();
 
   // 여행 중 — 빈 시간이 나중에 시작하면 '지금 한 곳 더'가 아니라 그 시각을 말한다
@@ -9253,4 +9267,38 @@ test('이야기: 늦게 끝난 다운로드가 그 뒤에 고른 트랙이나 �
     assert.equal(w.eval(`storyNow`), null);
     assert.equal(w.document.getElementById('storyBar').hidden, true);
   } finally { w.close(); }
+});
+
+test('통합: 범례는 접힌 채 시작하고, 지난 여행의 돌아보기는 보던 날로 열린다(2026-12-29 UX 점검)', { skip: noJsdom }, () => {
+  const w = boot();
+  const d = w.document;
+  // 범례 — 접혀 있어도 일자 줄은 있고(범례로 날을 고르는 길), 누르면 펴진다
+  const legend = d.getElementById('legend');
+  assert.equal(legend.classList.contains('open'), false);
+  assert.equal(d.getElementById('legBody').hidden, true);
+  assert.equal(d.getElementById('legToggle').getAttribute('aria-expanded'), 'false');
+  d.getElementById('legToggle').click();
+  assert.equal(legend.classList.contains('open'), true);
+  assert.equal(d.getElementById('legBody').hidden, false);
+  assert.equal(d.getElementById('legToggle').getAttribute('aria-expanded'), 'true');
+  w.eval('render()');
+  assert.equal(d.getElementById('legend').classList.contains('open'), true, '다시 그려도 펴 둔 채다');
+
+  // 돌아보기 — 여행 중이 아닐 때 보던 날로 연다
+  w.eval('setDayScope(2, ()=>fitDay(1))');
+  d.getElementById('travelBtn').click();
+  const phase = w.eval('travelPeriod(travelClock()).phase');
+  if (phase !== 'DURING') {
+    assert.equal(d.getElementById('travelDay').value, '1');
+    assert.match(d.getElementById('travelTitle').textContent, /^Day 2/);
+  }
+
+  // 하루 비용 — 내역은 접혀 있고 펴 둔 날은 다시 그려도 펴져 있다
+  const more = d.querySelector('.dayCostMore');
+  if (more) {
+    assert.equal(more.open, false);
+    w.eval('dayCostToggle(0,true); render()');
+    assert.ok([...d.querySelectorAll('.dayCostMore')].some((el) => el.open));
+  }
+  w.close();
 });

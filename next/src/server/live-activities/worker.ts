@@ -7,6 +7,11 @@ import type { LegCache } from '@/features/itinerary/domain/types';
 import { resolveClock } from '@/features/trip-state/services/handlerKit';
 import { LIVE_ACTIVITY_LEASE_MS, type LiveActivityRepository, type LiveActivitySender } from './types';
 
+/** 상태 지문에서 문서 버전(`-r<revision>`)을 뗀 것 — 화면에 보이는 것이 같은지만 본다 */
+export function displayFingerprint(stateVersion: string | null): string | null {
+  return stateVersion == null ? null : stateVersion.replace(/-r\d+$/, '');
+}
+
 /** 일정과 현재 장소 안내의 다음 경계. 일자 계산에 24시간을 더하지 않는다(DST). */
 export function nextLiveActivityBoundary(state: TravelStateResponse, now: Date): Date | null {
   const day = state.today.day;
@@ -90,8 +95,12 @@ export async function runLiveActivityBatch(deps: {
       const content = shouldEnd ? { ...state.liveActivity, status: 'COMPLETED' as const,
         nextTitle: '일정 안내 종료', nextStartISO: null, travelMinutes: null, departureText: null,
         fixedTitle: null, fixedStartISO: null, scheduleElapsed: false, nowFocus: undefined } : state.liveActivity;
+      // 지문 끝의 `-r<revision>`만 달라졌으면 화면에 보이는 것은 그대로다(다른 날의 메모·비용을 고친 저장) —
+      // 도착 보고가 쓸 대상의 문서 버전만 새로 싣는 것이라 급하지 않다. 우선순위 10은 시간당 예산이 있어
+      // 일행이 편집을 이어가는 동안 분마다 쓰면 정작 출발 안내가 늦게 닿는다(2026-12-29 검토).
+      const quiet = !shouldEnd && displayFingerprint(state.stateVersion) === displayFingerprint(claim.lastStateVersion);
       const result = await deps.send(delivery, { state: content, event: shouldEnd ? 'end' : 'update', at: now,
-        staleAt: boundary, expiresAt: claim.expiresAt });
+        staleAt: boundary, expiresAt: claim.expiresAt, ...(quiet ? { priority: 5 as const } : {}) });
       if (result.ok) {
         stats.sent++;
         if (shouldEnd) await deps.repo.discard(claim, now);
