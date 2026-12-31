@@ -4,7 +4,8 @@ import SwiftUI
 
 /// 지도에 찍을 핀 하나. 두 SDK가 같은 입력을 받는다.
 struct MapPin: Identifiable, Hashable {
-    enum Kind: String { case itinerary, candidate, searchResult }
+    /// `carriedStay` — 그날 목록에는 없지만 동선이 시작하는 전날 숙소. 번호가 없고 옅다(웹의 옅은 🏠와 같은 뜻).
+    enum Kind: String { case itinerary, candidate, searchResult, carriedStay }
     let id: String
     let title: String
     let point: GeoPoint
@@ -132,7 +133,8 @@ struct GoogleMapContainer: UIViewRepresentable {
                 markers = pins.map { pin in
                     let marker = GMSMarker(position: CLLocationCoordinate2D(latitude: pin.point.lat, longitude: pin.point.lng))
                     marker.title = pin.title
-                    marker.snippet = pin.kind == .itinerary ? "\(pin.order)번째" : pin.kind == .candidate ? "가고 싶은 곳" : "검색 결과"
+                    marker.snippet = pin.kind == .itinerary ? "\(pin.order)번째" : pin.kind == .candidate ? "가고 싶은 곳"
+                        : pin.kind == .carriedStay ? "전날 숙소에서 출발" : "검색 결과"
                     marker.userData = pin.id
                     marker.icon = MapPinImage.make(pin: pin, selected: pin.id == selectedPinID)
                     marker.map = mapView
@@ -235,6 +237,18 @@ enum MapPinImage {
         let color: UIColor = selected ? MapPalette.selected
             : pin.kind == .candidate ? .systemGreen
             : pin.colorIndex >= 0 ? MapPalette.color(pin.colorIndex) : MapPalette.itinerary
+        if pin.kind == .carriedStay {
+            // 일정의 핀이 아니라 출발점 표식이다 — 흰 바탕에 일자 색 테두리와 집 기호만, 번호 핀보다 작게.
+            return UIGraphicsImageRenderer(size: CGSize(width: 28, height: 28)).image { _ in
+                color.setFill()
+                UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 28, height: 28)).fill()
+                UIColor.white.setFill()
+                UIBezierPath(ovalIn: CGRect(x: 2, y: 2, width: 24, height: 24)).fill()
+                UIImage(systemName: "house.fill")?
+                    .withTintColor(color, renderingMode: .alwaysOriginal)
+                    .draw(in: CGRect(x: 7, y: 7, width: 14, height: 14))
+            }
+        }
         return UIGraphicsImageRenderer(size: CGSize(width: 36, height: 36)).image { _ in
             UIColor.white.setFill()
             UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 36, height: 36)).fill()
