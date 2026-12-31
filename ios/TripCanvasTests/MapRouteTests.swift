@@ -18,9 +18,10 @@ final class MapRouteTests: XCTestCase {
                     incomingLeg: path != nil || from != nil ? DayPlanLeg(mode: "car", minutes: 10, distanceKm: 3, path: path, source: .routed, from: from) : nil)
     }
 
-    private func day(_ spots: [DayPlanSpot], back: DayPlanBack? = nil, index: Int = 0, splits: [DayPlanSplit] = []) -> DayPlanDay {
+    private func day(_ spots: [DayPlanSpot], back: DayPlanBack? = nil, index: Int = 0, splits: [DayPlanSplit] = [],
+                     carried: DayPlanCarriedStay? = nil) -> DayPlanDay {
         DayPlanDay(index: index, date: "2026-10-01", title: "", note: "", mode: "car", startMinutes: 540,
-                   timeZone: "Asia/Seoul", carriedStay: nil, spots: spots, carPickups: [], carReturns: [],
+                   timeZone: "Asia/Seoul", carriedStay: carried, spots: spots, carPickups: [], carReturns: [],
                    back: back, spotsWithoutLocation: spots.filter { $0.location == nil }.count, splits: splits,
                    flight: nil,
                    totals: .init(distanceKm: 0, travelMinutes: 0, endMinutes: nil, overloaded: false,
@@ -28,6 +29,26 @@ final class MapRouteTests: XCTestCase {
     }
 
     private let leg = DayPlanLeg(mode: "car", minutes: 10, distanceKm: 3, path: nil, source: .straightLineEstimate)
+
+    /// 전날 숙소에서 출발하는 날 — 선은 그 숙소에서 시작하고, 그 자리에 번호 없는 출발점 표식이 선다.
+    func testCarriedStayStartsTheRouteAndGetsItsOwnPin() throws {
+        let hotel = GeoPoint(lat: 33.50, lng: 126.50)
+        let first = GeoPoint(lat: 33.52, lng: 126.52)
+        let d = day([spot("첫 장소", first.lat, first.lng, from: hotel)], index: 1,
+                    carried: DayPlanCarriedStay(name: "호텔", location: hotel))
+        XCTAssertEqual(d.mapRoutes.first?.points.first, hotel)
+        let dayPins = [MapPin(id: "spot-0", title: "첫 장소", point: first, order: 1)]
+        let pin = try XCTUnwrap(d.carriedStayPin(besides: dayPins))
+        XCTAssertEqual(pin.kind, .carriedStay)
+        XCTAssertEqual(pin.point, hotel)
+        XCTAssertEqual(pin.title, "호텔")
+        XCTAssertFalse(dayPins.contains { $0.id == pin.id })
+        // 그날 일정에도 같은 숙소가 있으면 표식을 겹쳐 두지 않는다
+        XCTAssertNil(d.carriedStayPin(besides: [MapPin(id: "spot-0", title: "호텔", point: hotel, order: 1)]))
+        // 좌표 없는 숙소·이월 없는 날은 표식이 없다
+        XCTAssertNil(day([], carried: DayPlanCarriedStay(name: "호텔", location: nil)).carriedStayPin(besides: []))
+        XCTAssertNil(day([]).carriedStayPin(besides: []))
+    }
 
     func testExplicitRoutesIncludeEveryBranchReunionAndReturnWithoutJoiningBranches() throws {
         let a = GeoPoint(lat: 33.5, lng: 126.5)

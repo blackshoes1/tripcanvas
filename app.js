@@ -2054,9 +2054,9 @@ function addPin(s,di,si,c){
   markers.push({spot:s, open, h});
 }
 // 그날 목록엔 없지만 동선이 닿는 숙소(연박 등) — 클릭 대상이 아닌 옅은 표식
-function addGhostStay(s,color){
+function addGhostStay(s,color,icon,title){
   const el=document.createElement('div');
-  el.className='ghostStay'; el.textContent='🏠'; el.title=s.name;
+  el.className='ghostStay'; el.textContent=icon||'🏠'; el.title=title||s.name;
   el.style.borderColor=color;
   ghostStays.push({h:ME().overlay(+s.lat,+s.lng,el)});
 }
@@ -2142,6 +2142,26 @@ function render(){
         // 연박처럼 그날 목록엔 없는 숙소면 선 끝이 빈 곳이 되지 않게 옅은 🏠를 둔다
       }
       if(ctx.backLeg&&locSpots.indexOf(ctx.backLeg.to)<0) addGhostStay(ctx.backLeg.to, lc);
+      // Day 보기 — 전날 기준점(숙소)에서 첫 장소로 오는 길도 그린다. 그날 ETA·거리에는 이미 들어 있는 이동인데
+      // 지도에는 없어 첫 장소가 허공에서 시작했다(2026-12-31). 전체 보기는 아래 '일자 간 연결'이 같은 구간을 그린다.
+      if(activeDay){
+        const carries=ctx.legs.filter(l=>!l.returning&&l.from===ctx.anchor);
+        for(const leg of carries){
+          const cch=legCache[leg.key];
+          if(!cch) continue;
+          const path=(cch.sec&&cch.path)?decodePts(cch.path):null;
+          addLine(path||[{lat:+leg.from.lat,lng:+leg.from.lng},{lat:+leg.to.lat,lng:+leg.to.lng}], lc, lop*.85, true);
+          if(cch.sec){
+            const mid = path? path[Math.floor(path.length/2)]
+                            : {lat:(+leg.from.lat + +leg.to.lat)/2, lng:(+leg.from.lng + +leg.to.lng)/2};
+            addLegChip(mid, `${MODE_ICON[leg.mode]}${fmtDur(cch.sec)}`);
+          }
+        }
+        // 출발점은 그날 목록에 없는 곳이라 선의 시작이 빈 곳이 되지 않게 옅은 표식을 둔다(복귀 숙소와 같은 자리면 하나만)
+        const a=ctx.anchor;
+        if(carries.length&&a&&locSpots.indexOf(a)<0&&!(ctx.backLeg&&ctx.backLeg.to===a))
+          addGhostStay(a, lc, a.stay?'🏠':'📍', (a.stay?'전날 숙소 · ':'전날 마지막 장소 · ')+a.name);
+      }
     });
     // 일자 간 연결 (전체 보기) — 점선. 색은 도착 일자 색(나머지 선과 동일 체계). 조회 중엔 미표시
     if(!activeDay){
@@ -2615,9 +2635,14 @@ function revealDayCard(di){
   if(typeof sb.scrollTo==='function') sb.scrollTo({top:Math.max(0,top),behavior:mq('(prefers-reduced-motion: reduce)')?'auto':'smooth'});
   else sb.scrollTop=Math.max(0,top);
 }
+const DAY_FIT_ANCHOR_KM=25;
 /** 그 날의 좌표 있는 장소가 다 보이게 — 두 컨트롤이 같은 프레이밍을 쓴다. @param {number} di */
 function fitDay(di){
-  fitTo(trip().days[di].spots.filter(hasLoc).map(s=>[s.lat,s.lng]),64,15);
+  const pts=trip().days[di].spots.filter(hasLoc).map(s=>[s.lat,s.lng]);
+  // 전날 숙소에서 오는 길도 보이게 출발점을 담는다 — 가까울 때만. 도시를 건너온 날까지 담으면 그날 동선이 점으로 뭉친다
+  const a=startAnchorFor(di);
+  if(a&&hasLoc(a)&&pts.length&&pts.some(p=>haversine({lat:+a.lat,lng:+a.lng},{lat:+p[0],lng:+p[1]})<=DAY_FIT_ANCHOR_KM)) pts.push([a.lat,a.lng]);
+  fitTo(pts,64,15);
 }
 /** '오늘' 칩이 이 여행의 날이 아닐 때 하는 말 @param {{phase:string,daysUntil:number}} period */
 function todayChipNote(period){

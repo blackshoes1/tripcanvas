@@ -82,6 +82,17 @@ extension DayPlanDay {
     }
 }
 
+extension DayPlanDay {
+    /// 전날 숙소에서 출발하는 날의 **출발점 표식**. 동선(`mapRoutes`)은 그 숙소에서 시작하는데 그날 목록에는
+    /// 없는 곳이라 핀이 없어 선이 빈 곳에서 시작했다(2026-12-31). 좌표가 없거나, 그날 장소 핀과 같은 자리면
+    /// (그날도 그 숙소를 일정에 넣은 경우) 두지 않는다 — 같은 자리에 표식이 둘이면 번호 핀을 가린다.
+    func carriedStayPin(besides pins: [MapPin]) -> MapPin? {
+        guard let stay = carriedStay, let point = stay.location, !pins.contains(where: { $0.point == point }) else { return nil }
+        return MapPin(id: "carried-stay-\(index)", title: stay.name.isEmpty ? "전날 숙소" : stay.name,
+                      point: point, order: 0, kind: .carriedStay)
+    }
+}
+
 extension TripDay {
     /// 좌표 있는 장소만 핀이 된다. 순번은 **목록 순서**(좌표 없는 장소를 건너뛰지 않는다) — 화면의 번호와 같게.
     var pins: [MapPin] {
