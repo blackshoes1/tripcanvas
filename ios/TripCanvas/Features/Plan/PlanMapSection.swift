@@ -131,6 +131,8 @@ struct PlanMapSection: View {
             // 도시를 건너는 날은 장면으로 나눈다 — 기본 카메라는 주 장면, 전체는 칩으로. 도시 안 하루는 장면이 하나다.
             let scenes = MapScenes.split(day.sceneSpots)
             let routes = model.isSaving ? [] : (model.planDay?.mapRoutes ?? [])
+            // 전날 숙소에서 오는 선의 시작에 표식을 둔다 — 선과 같은 계산에서 오므로 선이 없을 때(저장 중)는 두지 않는다.
+            let carried = model.isSaving ? nil : model.planDay?.carriedStayPin(besides: day.pins)
             VStack(spacing: 0) {
                 if !day.pins.isEmpty {
                     if scenes.count >= 2 {
@@ -138,7 +140,7 @@ struct PlanMapSection: View {
                     }
                     // 고른 장소가 있을 때만 거기로 간다. 없으면 `focus`를 비워 엔진이 `frame`(고른 장면) 또는
                     // **그날 동선 전체**(핀+선)를 맞춘다 — 첫 장소를 넣으면 거기에 줌인해 나머지 동선이 화면 밖이다(2026-09-19 전 모습).
-                    MapEngineView(pins: day.pins, routes: routes,
+                    MapEngineView(pins: day.pins + (carried.map { [$0] } ?? []), routes: routes,
                                   focus: selection.flatMap { day.spots.indices.contains($0) ? day.spots[$0].point : nil },
                                   frame: sceneFrame(scenes, routes: routes),
                                   preservesCamera: false,
