@@ -125,12 +125,20 @@ export function createTripViewsHandlers(kit: HandlerKit) {
         gateway.listSentNotificationKeys(tripId, clock.todayISO).catch((): string[] => [])
       ]);
 
-      const arrival = await arrivedActivityFor(gateway, row, url, clock);
+      // 서버 워커와 같은 구간 캐시로 계산한다(2026-12-28 검토). 전에는 여기만 캐시 없이 직선 추정이라 같은 문서·같은 시각에
+      // 워커는 도로, 앱은 추정으로 잠금화면을 그려 내용과 stateVersion이 번갈아 바뀌었다.
+      // ⚠️ 워커처럼 **이미 조회된 것만** 읽는다(대기 0). `legCacheFor`는 못 채운 구간을 기다리며 유료 조회를 일으키는데,
+      //    여기는 여행 중 연속으로 불리는 길이라 호출마다 지연(최대 LEG_WAIT_MS)과 조회가 붙는다. 채우기는 일정·지금 화면의 몫이다.
+      const legDay = resolveDayIndex(row.data, clock.todayISO, dayIndex);
+      const legs = deps.legs
+        ? await deps.legs.read(row.data, legDay, 0, gateway.userId).catch(() => ({ cache: {} as LegCache, pending: 0 }))
+        : { cache: {} as LegCache, pending: 0 };
+      const arrival = await arrivedActivityFor(gateway, row, url, clock, legs.cache);
       const response = buildTravelState({
         tripId, trip: row.data, revision: row.revision, updatedAt: row.updated_at,
         role: row.role, memberCount: row.member_count,
         todayISO: clock.todayISO, nowMinutes: clock.nowMinutes, dayIndex, dismissed,
-        generatedAt: now().toISOString(),
+        generatedAt: now().toISOString(), legCache: legs.cache,
         ...arrival,
         travelMode: url.searchParams.get('travelMode') === '1',
         suppressUntilMinutes: readMinutes(url.searchParams.get('suppressUntil')),

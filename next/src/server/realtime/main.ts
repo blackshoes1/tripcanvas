@@ -61,6 +61,11 @@ async function main(): Promise<void> {
       const view = await trips.findVisible(userId, clientId);
       return view && !view.record.deletedAt ? view.record.id : null;
     },
+    // 방송 직전에 세션이 아직 있는지 본다 — 로그아웃·비밀번호 재설정으로 지워진 세션의 소켓은 여기서 끊긴다
+    sessionAlive: async (sessionId) => {
+      const found = await pool.query('select 1 from auth_session where id = $1 and expires_at > now() limit 1', [sessionId]);
+      return found.rowCount === 1;
+    },
     authTimeoutMs: 10_000,
     heartbeatMs: 30_000
   });

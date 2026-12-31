@@ -21,6 +21,7 @@
 
 const DEFAULT_BASE = 'https://bokbok9.tail8b977f.ts.net';
 const DEFAULT_REPO = 'blackshoes1/tripcanvas';
+const DEFAULT_CACHE_MS = 30000;
 const DEFAULT_DEPLOY_MAX_AGE_MIN = 30;
 const TIMEOUT_MS = 10000;
 const COMPONENT_STATUS = new Set(['ok', 'degraded', 'error', 'unconfigured']);
@@ -188,7 +189,37 @@ function createHandler(deps = {}) {
     }
   }
 
+  // 같은 답을 잠깐 다시 쓴다(2026-12-28 검토). 인증도 제한도 없는 주소라, 되풀이해 부르면 호출마다 집 NAS에 3건·
+  // GitHub에 최대 2건이 나갔다 — GitHub 비인증 한도(시간당 60회)가 비면 배포 정체 감시가 조용히 unknown이 된다.
+  // 모니터는 분 단위로 묻는다: 30초 전의 답은 '캐시된 초록에 안심'이 아니다(응답에 cached·checkedAt이 실린다).
+  // 인스턴스 메모리라 서버리스 인스턴스마다 따로다 — 증폭을 인스턴스당 30초에 한 번으로 묶는 값이다.
+  const cacheMs = Number(env.TC_WATCH_CACHE_MS) >= 0 && env.TC_WATCH_CACHE_MS !== undefined && env.TC_WATCH_CACHE_MS !== ''
+    ? Number(env.TC_WATCH_CACHE_MS) : DEFAULT_CACHE_MS;
+  const clock = deps.now || Date.now;
+  /** @type {{at:number, status:number, body:any}|null} */ let last = null;
+  /** @type {Promise<{status:number, body:any}>|null} */ let running = null;
+
+  function reply(res, status, body, cached) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    // 엣지·브라우저에는 싣지 않는다 — 다시 쓰는 것은 이 인스턴스의 30초뿐이다
+    res.setHeader('Cache-Control', 'no-store');
+    res.statusCode = status;
+    res.end(JSON.stringify(cached ? { ...body, cached: true } : body, null, 2));
+  }
+
   return async function handler(req, res) {
+    if (last && cacheMs > 0 && clock() - last.at < cacheMs) return reply(res, last.status, last.body, true);
+    // 동시에 온 요청은 한 번의 점검을 나눠 쓴다
+    if (!running) {
+      running = probe().then((out) => { last = { at: clock(), ...out }; return out; }).finally(() => { running = null; });
+      const out = await running;
+      return reply(res, out.status, out.body, false);
+    }
+    const out = await running;
+    return reply(res, out.status, out.body, true);
+  };
+
+  async function probe() {
     const startedAt = Date.now();
     const [health, auth, realtime] = await Promise.all([
       get('/api/health'),
@@ -208,11 +239,7 @@ function createHandler(deps = {}) {
     });
     const v = verdict(checks);
 
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    // 모니터가 캐시된 초록을 보고 안심하는 일이 없게
-    res.setHeader('Cache-Control', 'no-store');
-    res.statusCode = v.httpStatus;
-    res.end(JSON.stringify({
+    return { status: v.httpStatus, body: {
       status: v.status,
       target: base,
       realtimeTarget: realtimeBase + wsPath,
@@ -228,8 +255,8 @@ function createHandler(deps = {}) {
       },
       tookMs: Date.now() - startedAt,
       checkedAt: new Date().toISOString()
-    }, null, 2));
-  };
+    } };
+  }
 }
 
 module.exports = createHandler();

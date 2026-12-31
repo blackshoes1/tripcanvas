@@ -84,6 +84,11 @@ final class StoryLibrary {
         return now.timeIntervalSince(attemptedAt) >= Self.retryInterval
     }
 
+    /// 새로 받은 카탈로그를 채택할 만한가 — 정규화한 뒤 음성이 하나라도 있어야 한다.
+    nonisolated static func isUsable(_ catalog: StoryCatalog) -> Bool {
+        catalog.places.contains { !$0.tracks.isEmpty }
+    }
+
     private func runLoad(now: Date) async {
         if let loading { await loading.value; return }
         let task = Task { await self.load(now: now) }
@@ -102,7 +107,10 @@ final class StoryLibrary {
         request.httpShouldHandleCookies = false
         if let result = try? await session.data(for: request),
            (result.1 as? HTTPURLResponse)?.statusCode == 200,
-           let json = try? JSONDecoder().decode(JSONValue.self, from: result.0), json.objectValue != nil {
+           let json = try? JSONDecoder().decode(JSONValue.self, from: result.0), json.objectValue != nil,
+           // 들을 것이 하나도 없는 카탈로그는 받지 못한 것으로 친다(2026-12-28 검토). 잘못 배포된 `{}`나 중간 프록시의
+           // 200 JSON을 그대로 믿으면 디스크의 정상 카탈로그를 덮고, 아래 prune이 여행 전에 담아 둔 음성을 전부 지웠다.
+           StoryLibrary.isUsable(StoryCatalog(raw: json)) {
             let data = result.0
             raw = json
             fresh = true

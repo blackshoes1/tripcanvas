@@ -120,6 +120,21 @@ final class NowFocusTests: XCTestCase {
         XCTAssertTrue(LiveActivityRecovery.shouldRefresh(current: current, latest: latest, changed: false))
     }
 
+    func testOverdueBoundaryWaitsInsteadOfRefreshingAtOnce() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // 아직 오지 않은 경계는 그 시각에 맞춘다.
+        XCTAssertEqual(TodayRefreshTiming.delay(until: now.addingTimeInterval(40), now: now), 40.5, accuracy: 0.001)
+        // 기기 시계가 서버보다 빨라 같은 경계가 다시 왔다 — 바로 묻지 않는다.
+        XCTAssertEqual(TodayRefreshTiming.delay(until: now.addingTimeInterval(-3), now: now), TodayRefreshTiming.overdueGap)
+        XCTAssertEqual(TodayRefreshTiming.delay(until: now, now: now), TodayRefreshTiming.overdueGap)
+    }
+
+    func testShareQueueIsClearedOnlyWhenADifferentAccountSignsIn() {
+        XCTAssertFalse(SharedStore.shouldClearShareQueue(owner: nil, accountID: "a"), "주인을 모르는 대기열은 둔다")
+        XCTAssertFalse(SharedStore.shouldClearShareQueue(owner: "a", accountID: "a"))
+        XCTAssertTrue(SharedStore.shouldClearShareQueue(owner: "a", accountID: "b"))
+    }
+
     func testNextRefreshIncludesTheServerFocusSwitchBeforeDeparture() throws {
         var today = try today(focus(.currentStay))
         var raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(today)) as! [String: Any]

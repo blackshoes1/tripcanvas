@@ -149,14 +149,23 @@ prepare_env() {
       log "! deploy/.env의 $key 줄을 지운다 — 이미지가 주인인 값이라 여기 있으면 이미지의 값을 덮어쓴다"
     fi
   done
-  local tmp; tmp=$(mktemp); umask 077
-  awk -v tag="$1" -v owned="$ENV_IMAGE_OWNED" '
+  # ⚠️ 제자리에서 덮어쓰지 않는다(2026-12-28 검토). `cat tmp > .env`는 먼저 비우고 쓰기 때문에 디스크가 가득 차면
+  #    유일한 비밀 파일이 잘린 채 남았다(원본은 재부팅에 사라지는 /tmp에만). **같은 디렉터리**에 사본을 만들어 고쳐 쓰고
+  #    다 쓴 것을 확인한 뒤 rename 한다 — 실패하면 .env는 손대지 않은 그대로다. 직전 본은 .rollback/.env에 둔다.
+  local tmp; umask 077
+  tmp=$(mktemp "$DEPLOY_DIR/.env.XXXXXX") || die "deploy/.env를 고쳐 쓸 임시 파일을 만들지 못했다(디스크·권한?)"
+  cp -p "$ENV_FILE" "$tmp" || { rm -f "$tmp"; die "deploy/.env를 복사하지 못했다(디스크가 가득 찼나?) — .env는 그대로다"; }   # 권한·소유자를 물려받는다
+  if ! awk -v tag="$1" -v owned="$ENV_IMAGE_OWNED" '
     BEGIN { n = split(owned, a, " "); for (i = 1; i <= n; i++) drop[a[i]] = 1 }
     /^TC_IMAGE_TAG=/ { print "TC_IMAGE_TAG=" tag; found = 1; next }
     { split($0, kv, "="); if (kv[1] in drop) next }
     { print }
     END { if (!found) print "TC_IMAGE_TAG=" tag }
-  ' "$ENV_FILE" > "$tmp" && cat "$tmp" > "$ENV_FILE" && rm -f "$tmp"
+  ' "$ENV_FILE" > "$tmp" || ! grep -q "^TC_IMAGE_TAG=$1\$" "$tmp"; then
+    rm -f "$tmp"; die "deploy/.env를 고쳐 쓰지 못했다(디스크가 가득 찼나?) — .env는 그대로다"
+  fi
+  mkdir -p "$ROLLBACK_DIR" && cp -p "$ENV_FILE" "$ROLLBACK_DIR/.env" 2>/dev/null || true
+  mv -f "$tmp" "$ENV_FILE" || { rm -f "$tmp"; die "deploy/.env를 바꾸지 못했다 — .env는 그대로다"; }
   for key in $ENV_IMAGE_OWNED; do
     grep -q "^$key=" "$ENV_FILE" 2>/dev/null && die "deploy/.env에서 $key 를 지우지 못했다 — 손으로 지운 뒤 다시"
   done
@@ -175,8 +184,11 @@ fetch_release_files() {
   mkdir -p "$ROLLBACK_DIR"
   if [ -f "$COMPOSE_FILE" ]; then cp "$COMPOSE_FILE" "$ROLLBACK_DIR/docker-compose.yml"; fi
   if [ -f "$DEPLOY_DIR/backup.sh" ]; then cp "$DEPLOY_DIR/backup.sh" "$ROLLBACK_DIR/backup.sh"; fi
-  cat "$tmp/docker-compose.yml" > "$COMPOSE_FILE"
-  cat "$tmp/backup.sh" > "$DEPLOY_DIR/backup.sh"; chmod +x "$DEPLOY_DIR/backup.sh"
+  # 내용이 달라졌을 때만 쓴다 — backup.sh는 컨테이너에 파일 하나로 물려 있어 rename으로 바꿀 수 없고(옛 inode를 본다),
+  # 돌고 있는 셸 스크립트를 제자리에서 덮어쓰면 엉뚱한 줄을 실행할 수 있다. 배포마다 덮어쓰지 않는 것으로 그 창을 줄인다.
+  cmp -s "$tmp/docker-compose.yml" "$COMPOSE_FILE" 2>/dev/null || cat "$tmp/docker-compose.yml" > "$COMPOSE_FILE"
+  cmp -s "$tmp/backup.sh" "$DEPLOY_DIR/backup.sh" 2>/dev/null || cat "$tmp/backup.sh" > "$DEPLOY_DIR/backup.sh"
+  chmod +x "$DEPLOY_DIR/backup.sh"
   rm -rf "$tmp"
 }
 
@@ -353,6 +365,20 @@ remote_target() {
   [ -n "$sha" ]
 }
 
+# ── 자동 경로는 main에 들어간 커밋만 띄운다(2026-12-28 검토) ──
+# production 태그는 main 보호 규칙(PR·필수 체크) 밖이다. 태그를 옮길 수 있는 주체가 리뷰받지 않은 커밋을 가리키게 하면
+# 5분 안에 그 커밋의 이 스크립트가 여기서 실행됐다. main의 조상인지(= main에 없는 커밋이 0개인지) GitHub에 물어 본다.
+# 0: main에 있다 · 1: main에 없는 커밋이다 · 2: 확인하지 못했다(GitHub에 닿지 못함 — 띄우지 않고 다음 차례에 다시).
+# ⚠️ 이 스크립트를 갈아 끼우기(self_update) **전에** 본다 — 뒤에 보면 검사를 뺀 스크립트가 먼저 실행된다.
+# ⚠️ 태그 보호(릴리스 워크플로만 갱신)는 GitHub ruleset의 몫이다. 이 검사는 그 뒤의 두 번째 문이다.
+target_on_main() {
+  local body ahead
+  body=$(curl -fsS --max-time 20 -H 'accept: application/vnd.github+json' "$API/compare/main...$1" 2>/dev/null || true)
+  ahead=$(printf '%s' "$body" | grep -o '"ahead_by"[[:space:]]*:[[:space:]]*[0-9][0-9]*' | head -1 | grep -o '[0-9][0-9]*$' || true)
+  [ -n "$ahead" ] || return 2
+  [ "$ahead" = 0 ]
+}
+
 # ─────────────────────────── 시작 ───────────────────────────
 mkdir -p "$DEPLOY_DIR"; touch "$LOG_FILE" 2>/dev/null || true
 
@@ -419,6 +445,18 @@ fi
 # 여기서 갈아 끼우면 이 호출은 돌아오지 않는다(새 스크립트가 이어서 배포한다).
 # ⚠️ 손 롤백(고정)은 갈아 끼우지 않고 **지금 스크립트로** 띄운다. 그 커밋의 옛 판은 고정을 모르고
 #    (멈춤 파일을 남기지 않는다), 멈춤 파일이 있으면 손 명령까지 막는다 — 배포 도구는 앞으로만 간다.
+# 손으로 고른 커밋(--sha)은 사람의 판단이라 묻지 않는다 — 비상 수동 배포·롤백이 GitHub 조회에 묶이면 안 된다.
+if [ "$MANUAL_SHA" != 1 ]; then
+  ON_MAIN=0; target_on_main "$TARGET_SHA" || ON_MAIN=$?
+  if [ "$ON_MAIN" = 1 ]; then
+    echo "production ${TARGET_SHA:0:7}는 main에 없는 커밋이라 띄우지 않는다 — 태그를 누가 옮겼는지 확인할 것. 그래도 띄우려면: $0 --sha $TARGET_SHA"
+    exit 1
+  elif [ "$ON_MAIN" != 0 ]; then
+    echo "production ${TARGET_SHA:0:7}가 main에 있는지 확인하지 못했다(GitHub에 닿지 못함) — 다음 차례에 다시"
+    exit 1
+  fi
+fi
+
 if [ "$PIN" != 1 ]; then self_update "$TARGET_SHA"; fi
 
 log "── 배포 시작: ${CURRENT_SHA:0:7}${CURRENT_SHA:+ → }${TARGET_SHA:0:7}"

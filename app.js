@@ -122,18 +122,29 @@ function guardEdit(){
   return true;
 }
 
+const REJECTED_BACKUP_KEY='tripcanvas_rejected_backup_v1';
+/** 열 때 못 읽었거나 고쳐 읽은 것 — 조용히 넘기지 않고 한 번 말한다 @type {null|{rejected:{name:string,error:string}[],repaired:string[],all:boolean}} */
+let storeLoadNotice=null;
 function load(){
-  const raw=localStorage.getItem(LS_KEY), saved=parseStorePayload(raw);
+  // 이 기기가 스스로 쓴 저장소다 — 여행 하나가 검증에 걸렸다고 나머지까지 버리지 않는다(salvage).
+  // 전에는 1만 자 넘는 메모 하나·101번째 여행이 다음 실행에서 모든 여행을 샘플로 덮었다(2026-12-28 검토).
+  const raw=localStorage.getItem(LS_KEY), saved=parseStorePayload(raw,{salvage:true});
+  const rejected=(saved.ok&&saved.rejected)||[], repaired=(saved.ok&&saved.repaired)||[];
+  const partial=rejected.length>0||repaired.length>0;
   if(saved.ok) store=saved.value;
-  else if(raw){
-    reportOperationalError('local.invalid',new Error('validation'));
-    // 거부된 정상 크기 원문은 새 seed로 덮어쓰기 전에 1회 복구본으로 남긴다.
-    if(raw.length<=TC_LIMITS.storeBytes) try{ localStorage.setItem('tripcanvas_rejected_backup_v1',raw); }catch(_){}
+  if(raw && (!saved.ok||partial)){
+    reportOperationalError('local.invalid',new Error('validation'),{rejected:rejected.length,repaired:repaired.length,all:!saved.ok});
+    // 걸린 원문은 덮어쓰기 전에 1회 복구본으로 남긴다 — 빠지거나 줄인 것을 되찾을 유일한 사본이다.
+    let kept=false;
+    if(raw.length<=TC_LIMITS.storeBytes) try{ localStorage.setItem(REJECTED_BACKUP_KEY,raw); kept=true; }catch(_){}
+    storeLoadNotice={rejected,repaired,all:!saved.ok};
+    setTimeout(()=>showStoreLoadNotice(kept),600);
   }
   if(!store || !store.trips || !store.trips.length){
     const sample=sampleTrip(); store = {trips:[sample], activeId:sample.id};
     save();
   }
+  else if(partial) save();   // 고쳐 읽은 모양으로 다시 써 둔다 — 다음 실행에서 같은 일이 되풀이되지 않게
   // 실행취소의 기준선은 **연 순간의 문서**다. 비워 두면 첫 save가 기준선만 세우고 쌓지 않아,
   // 앱을 연 뒤 첫 변경(예약 편집·'이대로 조정' 수락)은 되돌릴 수 없었다(2026-10-03 UX 검토).
   if(histLast===null) histLast=JSON.stringify(store);
@@ -297,6 +308,37 @@ document.addEventListener('keydown',e=>{
 // 다른 탭의 기록(storage 이벤트는 쓴 탭 자신에겐 안 온다)을 감지하면 그걸 정본으로 받아들인다.
 let pendingExternalStore=null;
 // 입력·검색·지도 지정 중이면 화면을 뺏지 않는다 (SW 자동 새로고침과 같은 판정)
+/** 못 읽은 원문을 파일로 내려받는다 — 복구본은 개발자 도구로만 닿을 수 있었다 */
+function downloadRejectedBackup(){
+  let raw=null; try{ raw=localStorage.getItem(REJECTED_BACKUP_KEY); }catch(_){}
+  if(!raw){ toast('남아 있는 원문이 없어요','#b4342a'); return; }
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
+  a.download='withj-backup-'+todayISO()+'.json'; a.click();
+  toast(`'${a.download}' 파일로 저장했어요`);
+}
+/** @param {boolean} kept 원문 복구본을 남겼는가 */
+function showStoreLoadNotice(kept){
+  const n=storeLoadNotice; if(!n) return;
+  const names=(/** @type {string[]} */ list)=>list.slice(0,2).map(x=>`'${x}'`).join(', ')+(list.length>2? ` 외 ${list.length-2}개` : '');
+  const parts=[];
+  if(n.all) parts.push('저장된 여행을 읽지 못해 샘플로 열었어요');
+  if(n.rejected.length) parts.push(`${names(n.rejected.map(r=>r.name))} 여행을 읽지 못해 목록에서 뺐어요`);
+  if(n.repaired.length) parts.push(`${names(n.repaired)} 여행의 너무 긴 글은 ${TC_LIMITS.stringChars.toLocaleString('ko-KR')}자까지만 남겼어요`);
+  toast(parts.join(' · '),'#b4342a', kept? {label:'원문 내려받기',fn:downloadRejectedBackup} : undefined);
+}
+// 글자 수 한도는 적는 곳에서 막는다 — 저장할 때는 길이를 보지 않아, 넘긴 글이 다음 실행의 검증에서야 걸렸다.
+// 붙여넣을 일정 원문(#pasteText)은 한 칸에 저장되는 글이 아니라서 뺀다(저장 전에 여행 전체를 검증한다).
+document.addEventListener('focusin',e=>{
+  const el=/** @type {any} */(e.target); if(!el||el.id==='pasteText') return;
+  const text=el.tagName==='TEXTAREA' || (el.tagName==='INPUT' && /^(text|search|url|)$/.test(el.getAttribute('type')||''));
+  if(text && !(el.maxLength>0 && el.maxLength<=TC_LIMITS.stringChars)) el.maxLength=TC_LIMITS.stringChars;
+});
+/** 여행 수 한도 — 넘겨 만들지 않는다(사람이 여행을 새로 들이는 진입점이 함께 쓴다) */
+function tripLimitReached(){
+  if(store.trips.length<TC_LIMITS.trips) return false;
+  toast(`여행은 ${TC_LIMITS.trips}개까지 저장돼요 — 안 쓰는 여행을 지운 뒤 다시 해 주세요`,'#b4342a');
+  return true;
+}
 function isBusyEditing(){
   return pickMode || searching || _importing
     || !!document.querySelector('.modalBg.show') || !!document.querySelector('dialog[open]') || document.getElementById('travel').classList.contains('show');
@@ -1276,7 +1318,11 @@ function syncStoryBar(){
   bar.hidden=!storyNow || !!(dialog&&dialog.open);
   if(storyNow) document.getElementById('storyBarTitle').textContent=`${storyNow.place.name} · ${storyNow.track.title}`;
 }
+// 재생 요청 번호 — 늦게 끝난 다운로드가 그 뒤에 고른 트랙·정지를 덮지 않게 한다(2026-12-28 검토).
+// 느린 회선에서 A를 누르고 기다리다 B를 듣는 중 A가 다 받아지면 B가 끊기고 A가 시작됐고, ✕로 멈춘 뒤에도 재생이 시작됐다.
+let storyPlaySeq=0;
 window.stopStory=()=>{
+  storyPlaySeq++;
   const audio=document.getElementById('storyAudio');
   audio.pause(); audio.removeAttribute('src'); audio.load();
   if(storyObjectUrl){ URL.revokeObjectURL(storyObjectUrl); storyObjectUrl=''; }
@@ -1284,10 +1330,12 @@ window.stopStory=()=>{
 };
 async function playStoryTrack(place, track, statusEl){
   const audio=document.getElementById('storyAudio');
+  const seq=++storyPlaySeq;
   if(storyNow&&storyNow.place.id===place.id&&storyNow.track.id===track.id){ audio.play().catch(()=>{}); return; }
   statusEl.textContent='불러오는 중…';
   try{
     const blob=await storyBlob(track);
+    if(seq!==storyPlaySeq) return;   // 그 사이 다른 트랙을 골랐거나 멈췄다 — 받은 것은 저장만 되고 재생은 넘겨받지 않는다
     if(storyObjectUrl) URL.revokeObjectURL(storyObjectUrl);
     storyObjectUrl=URL.createObjectURL(blob);
     audio.src=storyObjectUrl;
@@ -1299,6 +1347,7 @@ async function playStoryTrack(place, track, statusEl){
     renderStoryTracks(place);
     renderStorySave(place);   // 들은 이야기는 담겼다 — '저장' 버튼을 그대로 두면 안 담긴 줄 안다
   }catch(e){
+    if(seq!==storyPlaySeq) return;   // 지나간 요청의 실패로 지금 듣는 이야기의 상태 줄을 덮지 않는다
     statusEl.textContent=e&&e.message==='INTEGRITY'
       ? '음성을 끝까지 받지 못했어요. 다시 눌러 주세요.'
       : '음성을 불러오지 못했어요. 인터넷에 연결된 뒤 다시 눌러 주세요 — 한 번 들은 이야기는 오프라인에서도 들려요.';
@@ -1323,11 +1372,18 @@ function renderStoryTracks(place){
     list.appendChild(b);
   }
 }
+let storySaveSeq=0, storySaving='';   // storySaving: 지금 저장이 도는 장소의 id
 async function renderStorySave(place){
   const box=document.getElementById('storySave'); if(!box) return;
+  // 저장이 도는 동안에는 다시 그리지 않는다 — 한 편을 재생하면 '저장 중 2/9'가 지워지고 새 저장 버튼이 떴다.
+  if(storySaving===place.id) return;   // 다른 장소를 열었으면 그 장소 것은 그린다
+  // 겹쳐 불리면(창을 열자마자 트랙을 누름) 가장 최근 호출만 그린다 — 둘 다 그려 버튼·안내가 두 벌이 됐다(2026-12-28 검토).
+  const seq=++storySaveSeq;
   box.replaceChildren();
   const total=place.tracks.length, saved=await storySavedCount(place);
+  if(seq!==storySaveSeq) return;
   if(!window.document || storyPlace(place.id)!==place || !document.getElementById('storyDialog').open) return;   // 기다리는 사이에 닫았거나 카탈로그가 바뀌었다
+  box.replaceChildren();
   if(saved===total){ box.appendChild(storyEl('p','storySaved','✓ 오프라인에서도 들을 수 있어요')); return; }
   if(!('caches' in window)){ box.appendChild(storyEl('p','hint','이 브라우저에서는 오프라인 저장을 쓸 수 없어요. 들을 때마다 인터넷이 필요해요.')); return; }
   const b=storyEl('button','btn',`이 장소 이야기 저장 · 약 ${TC_STORIES.sizeText(TC_STORIES.storyBytes(place))}`);
@@ -1336,10 +1392,13 @@ async function renderStorySave(place){
   b.onclick=async()=>{
     b.disabled=true;
     let ok=0, fail=0;
-    for(const t of place.tracks){
-      b.textContent=`저장 중 ${ok+fail+1}/${total}`;
-      try{ await storyBlob(t); ok++; }catch(_){ fail++; }
-    }
+    storySaving=place.id;
+    try{
+      for(const t of place.tracks){
+        b.textContent=`저장 중 ${ok+fail+1}/${total}`;
+        try{ await storyBlob(t); ok++; }catch(_){ fail++; }
+      }
+    }finally{ if(storySaving===place.id) storySaving=''; }
     if(fail){ b.disabled=false; b.textContent='다시 저장하기'; note.textContent=`${fail}편을 저장하지 못했어요. 인터넷 연결을 확인한 뒤 다시 눌러 주세요.`; }
     else renderStorySave(place);
   };
@@ -3904,6 +3963,7 @@ document.getElementById('ntRun').onclick=()=>{
   const name=document.getElementById('ntName').value.trim()||NT_FALLBACK_NAME;
   const start=document.getElementById('ntStart').value;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(start))return fieldError('ntStart','시작일을 정해 주세요');
+  if(tripLimitReached()) return;
   document.getElementById('newTripBg').classList.remove('show');
   createNewTrip({name,start,dayCount:newTripDayCount(),mode:document.getElementById('ntMode').value});
   toast(`${name} · ${newTripDayCount()}일 — 이제 장소를 담아 보세요`,'#3e7a4c');
@@ -5511,6 +5571,7 @@ document.getElementById('importFile').onchange=e=>{
       // 무엇이 문제인지 말한다 — 검증이 이미 계산한 이유('JSON 형식이 올바르지 않아요' 등)를 버리고 한 문장만 보였다(2026-10-03)
       if(!result.ok){ reportOperationalError('import.invalid',new Error(result.error)); toast(`여행 파일을 가져오지 못했어요 — ${result.error}`,'#b4342a'); return; }
       const t=result.value;
+      if(tripLimitReached()) return;
       leaveViewMode();   // 받은 사본을 보던 중이면 그 보기를 닫고 내 여행으로 가져온다
       // 같은 파일을 다시 가져와도 어느 것이 가져온 것인지 보이게
       t.id=uid(); t.name=distinctTripName(t.name,'가져옴');
@@ -5642,7 +5703,7 @@ function decodeSharedTrip(encoded){
 // 읽기전용 보기에서 내 저장소로 복사 — 원본과 끊긴 **사본**이라는 것을 이름과 말로 남긴다(2026-10-03 UX 검토).
 // 같은 이름으로 들어가면 일행이 '편집하려고' 저장한 사본이 원본처럼 보이고, 거기 고친 것은 아무에게도 안 간다.
 document.getElementById('roSave').onclick=()=>{
-  if(!viewMode) return;
+  if(!viewMode||tripLimitReached()) return;
   const t=JSON.parse(JSON.stringify(viewMode));
   const name=t.name||'공유된 여행';
   t.id=uid(); t.name=/\(사본\)$/.test(name)? name : name+' (사본)';
@@ -5701,9 +5762,13 @@ function joinTokenFromHash(hash){
   }else if(h.startsWith('#reset=')){
     // 재설정 메일의 링크 — 토큰만 들고 온다. 새 비밀번호는 여기서 받아 서버가 검증한다.
     arrivedByLink=true;
-    pendingResetToken=decodeURIComponent(h.slice(7));
-    history.replaceState(null,'',location.pathname);   // 토큰을 주소창·기록에 남기지 않는다
-    setTimeout(openResetModal,0);
+    history.replaceState(null,'',location.pathname);   // 토큰을 주소창·기록에 남기지 않는다 — 읽기 전에 지운다(읽다 죽어도 남지 않게)
+    // 메일·메신저가 끝을 자르거나 %를 덧붙인 링크(`#reset=abc%`)는 디코딩이 예외를 던진다 — 최상위 스크립트라
+    // 잡지 않으면 그 뒤의 앱 초기화가 통째로 멈춰 빈 화면만 남았다(2026-12-28 검토).
+    let resetToken='';
+    try{ resetToken=decodeURIComponent(h.slice(7)); }catch(_){ resetToken=''; }
+    if(resetToken){ pendingResetToken=resetToken; setTimeout(openResetModal,0); }
+    else setTimeout(()=>toast('재설정 링크가 올바르지 않아요 — 로그인 창에서 재설정을 다시 요청해 주세요','#b4342a'),400);
   }else if(h==='#verified=1'){
     // 가입 확인을 마치고 돌아온 길.
     // ⚠️ **성공만 이 해시로 오는 것이 아니다.** 확인이 실패해도 better-auth는
@@ -6396,6 +6461,7 @@ function pvCommit(){
   if(!checked.ok){ reportOperationalError('paste.invalid',new Error('validation')); toast(checked.error,'#b4342a'); return; }
   const parsed=checked.value;
   if(kind!=='new' && !guardEdit()) return;   // 보기 권한 여행에는 이어붙이기·덮어쓰기를 못 한다
+  if(kind==='new' && tripLimitReached()) return;
   const cur=trip(), snap=snapshot();
   let nextTrip;
   if(kind==='append'){
@@ -8444,14 +8510,22 @@ function candidatePlacedDay(t,c){
 /**
  * 후보를 넣을 날을 앱 안의 목록에서 고른다 — `prompt()`에 숫자를 치던 것을 바꿨다(2026-10-16 UX 점검).
  * 보던 날이 먼저 고른 상태로 열리고, 닫으면 아무것도 바뀌지 않는다.
- * @param {string} title @param {string} hint @param {(di:number)=>void} onPick
+ * @param {string} title @param {string} hint @param {(di:number, trip:any)=>void} onPick 고른 날과 **그 순간의** 여행
  */
 function pickCandidateDay(title,hint,onPick){
   const t=store.trips.find(x=>x.id===candTripId); if(!t) return;
+  const tripId=candTripId;
   const start=Math.min(Math.max(activeDay||1,1),t.days.length)-1;
   openModePicker({title, hint, current:String(start), pickCurrent:true,
     options:t.days.map((d,i)=>({value:String(i), label:['Day '+(i+1), dateOf(i), d.title].filter(Boolean).join(' · ')})),
-    onPick:v=>onPick(+v)});
+    // 목록이 떠 있는 사이 일행의 변경이 도착하면(pull) store의 여행 객체가 통째로 갈린다 — 열 때 잡아 둔 객체에 넣으면
+    // 장소는 버려지고 후보만 '일정에 넣음'이 됐다(2026-12-28 검토). 고른 순간의 여행을 다시 찾아 넘긴다.
+    onPick:v=>{
+      if(!guardEdit()) return;
+      const now=store.trips.find(x=>x.id===tripId), di=+v;
+      if(!now||tripId!==candTripId||!now.days[di]){ toast('그 사이 일정이 바뀌었어요 — 넣을 날을 다시 골라 주세요','#b4342a'); return; }
+      onPick(di,now);
+    }});
 }
 /**
  * 장소를 일정에 넣은 **뒤에** 후보 표시(SCHEDULE)를 저장한다 — 문서 저장이 먼저고 표시가 그다음이다(iOS와 같은 규칙).
@@ -8478,8 +8552,8 @@ async function scheduleCandidate(c){
   // 장소는 이미 들어가 있고 표시만 못 한 후보 — 장소를 또 넣지 않고 표시만 다시 한다
   const placed=candidatePlacedDay(t,c);
   if(placed>=0){ await markCandidatePlaced(c,placed,`이미 Day ${placed+1}에 들어 있어서 후보 표시만 맞췄어요`); return; }
-  pickCandidateDay(`${c.title}${TC_ADAPT.josa(c.title,'을','를')} 넣을 날`,'고른 날 맨 뒤에 들어가요. 닫으면 아무것도 바뀌지 않아요.',async di=>{
-    commit(()=>{ appendCandidateSpot(t,di,c); });
+  pickCandidateDay(`${c.title}${TC_ADAPT.josa(c.title,'을','를')} 넣을 날`,'고른 날 맨 뒤에 들어가요. 닫으면 아무것도 바뀌지 않아요.',async (di,now)=>{
+    commit(()=>{ appendCandidateSpot(now,di,c); });
     await markCandidatePlaced(c,di,'일정에 넣었어요');
   });
 }
@@ -8496,8 +8570,8 @@ async function splitCandidate(c){
   const doneMsg='같은 시간에 나란히 넣었어요 — 끝나면 합류해요';
   const placed=candidatePlacedDay(t,c);
   if(placed>=0){ await markCandidatePlaced(c,placed,doneMsg); return; }
-  pickCandidateDay('자유시간으로 나눠 넣을 날',plan.text,async di=>{
-    commit(()=>{ plan.spots.forEach(sp=>t.days[di].spots.push(sp)); });
+  pickCandidateDay('자유시간으로 나눠 넣을 날',plan.text,async (di,now)=>{
+    commit(()=>{ plan.spots.forEach(sp=>now.days[di].spots.push(sp)); });
     await markCandidatePlaced(c,di,doneMsg);
   });
 }

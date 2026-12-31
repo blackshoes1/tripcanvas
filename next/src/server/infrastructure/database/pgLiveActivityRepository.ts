@@ -11,6 +11,9 @@ const leaseOf = (claim: LiveActivityClaim) => and(keyOf(claim), eq(subscriptions
 const sameTarget = (a: LiveActivityArrivalEvidence['target'] | null, b: LiveActivityArrivalEvidence['target']) =>
   a?.dayIndex === b.dayIndex && a.activityId === b.activityId && a.revision === b.revision;
 
+/** 사람마다 남기는 종료 기록 수 — 기기 열 대(동시 활동 상한)의 최근 종료를 넉넉히 덮는다 */
+const ENDED_RECORDS_KEPT = 50;
+
 export class PgLiveActivityRepository implements LiveActivityRepository {
   constructor(private readonly db: Db) {}
 
@@ -63,6 +66,12 @@ export class PgLiveActivityRepository implements LiveActivityRepository {
     const expiresAt = new Date(input.now.getTime() + LIVE_ACTIVITY_LIFETIME_MS);
     await this.db.transaction(async tx => {
       await tx.select({ id: users.id }).from(users).where(eq(users.id, input.userId)).for('update');
+      // 종료 기록은 등록이 없어도 남긴다(DELETE가 POST보다 먼저 와도 늦은 등록이 부활하지 않게). 다만 끝없이 쌓이지는 않는다 —
+      // 아무 activityId나 넣어 DELETE를 되풀이하면 요청마다 8시간짜리 행이 생겼다(2026-12-28 검토). 사람마다 최근 것만 남긴다.
+      await tx.execute(sql`delete from live_activity_subscriptions where user_id = ${input.userId} and ended_at is not null
+        and (device_id, activity_id) in (select device_id, activity_id from live_activity_subscriptions
+          where user_id = ${input.userId} and ended_at is not null
+          order by ended_at desc, activity_id offset ${ENDED_RECORDS_KEPT - 1})`);
       await tx.insert(subscriptions).values({
       userId: input.userId, deviceId: input.deviceId, activityId: input.activityId,
       sessionId: input.sessionId, startedAt: input.now, expiresAt,

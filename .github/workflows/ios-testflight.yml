@@ -26,6 +26,10 @@ on:
         required: false
         default: ''
 
+# 게이트 잡의 토큰은 읽기만 한다(2026-12-28 검토). 적지 않으면 저장소 기본값에 맡겨지는데 그 설정은 코드 밖이다 —
+# 쓰기로 열려 있으면 오염된 의존성의 설치 스크립트가 이 토큰으로 `production` 태그를 옮길 수 있다.
+permissions:
+  contents: read
 jobs:
   upload:
     name: Archive + upload
@@ -33,6 +37,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # 뒤 단계가 .git/config에서 토큰을 읽지 못하게
 
       # 비밀값이 없으면 여기서 **이유를 말하고 멈춘다.** 서명 단계까지 갔다가
       # 알아보기 힘든 오류로 죽는 것보다 낫다.

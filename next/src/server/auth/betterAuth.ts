@@ -14,6 +14,7 @@ import type { SocialProviders } from './socialProviders';
 
 import type { Db } from '../infrastructure/database/db';
 import type { MailService } from '../infrastructure/mail/types';
+import { CLIENT_ADDRESS_HEADER } from './clientAddress';
 import {
   authAccount, authRateLimit, authSession, authUser, authVerification
 } from '../infrastructure/database/schema';
@@ -97,7 +98,10 @@ export function createBetterAuth(opts: BetterAuthOptions) {
     // ⚠️ 클라이언트는 언제나 set-auth-token 헤더(웹 auth.js·iOS AuthStore)나 그 값을 담은 교환 응답(socialHandoff)을
     //    저장한다. 응답 본문의 `token`은 서명이 없다 — 그걸 저장하는 클라이언트를 만들면 그 사람은 로그인이 안 된다.
     plugins: [bearer({ requireSignature: true }), oneTimeToken({ expiresIn: 1, storeToken: 'hashed', disableClientRequest: true })],
-    rateLimit: { enabled: true, storage: 'database', modelName: 'auth_rate_limit' }
+    rateLimit: { enabled: true, storage: 'database', modelName: 'auth_rate_limit' },
+    // 요청 제한의 키가 되는 주소는 라우트가 정규화한 단일 헤더에서만 읽는다(`clientAddress.ts`) — 기본값(X-Forwarded-For)은
+    // 프록시를 두 번 지나면 건너뛰어져 모든 사용자가 한 묶음이 됐다.
+    advanced: { ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS_HEADER] } }
   });
 }
 
