@@ -176,6 +176,31 @@ import XCTest
         XCTAssertEqual(manager.started.count, 20, "동일 응답은 기존 감시를 재등록하지 않는다")
     }
 
+    func testAppEnvironmentAdoptsThePlanAnAuxiliaryEnvironmentStored() async throws {
+        // Siri로 안내를 켠 경우: 본 환경은 꺼진 채 떠 있고(계획 없음), 보조 환경이 계획·구역을 만든 뒤 해제된다
+        let manager = ArrivalManager(), store = defaults()
+        let app = monitor(manager, store: store)
+        var events: [LiveActivityArrivalRequest] = []
+        app.onObservation = { _, event in events.append(event); return .recorded }
+        app.restore(context: nil, activeTripID: nil)
+        let auxiliary = monitor(manager, store: store)
+        auxiliary.update(try response(), context: context)
+        let region = try XCTUnwrap(manager.started.first)
+
+        app.locationManager(CLLocationManager(), didEnterRegion: region)
+        await settle { events.count == 1 }
+        XCTAssertEqual(events[0].target, .init(dayIndex: 0, activityId: "d0s0", revision: 7))
+        XCTAssertTrue(events[0].arrived)
+
+        // 저장본에 없는 구역의 이벤트로는 넘겨받지 않는다
+        let stopped = monitor(manager, store: defaults())
+        var stray: [LiveActivityArrivalRequest] = []
+        stopped.onObservation = { _, event in stray.append(event); return .recorded }
+        stopped.locationManager(CLLocationManager(), didEnterRegion: region)
+        await Task.yield(); await stopped.retryPending()
+        XCTAssertTrue(stray.isEmpty)
+    }
+
     func testAlreadyInsideIsReportedAfterRegistrationAndDuplicateEntryIsDeduplicated() async throws {
         let manager = ArrivalManager(), background = ArrivalBackground()
         let monitor = monitor(manager, background: background)

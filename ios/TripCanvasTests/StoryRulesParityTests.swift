@@ -111,6 +111,14 @@ final class StoryRulesParityTests: XCTestCase {
         }
     }
 
+    /// 들을 것이 없는 카탈로그(잘못 배포된 `{}`)는 채택하지 않는다 — 채택하면 담아 둔 음성이 전부 지워진다.
+    func testEmptyCatalogIsNotAdopted() throws {
+        XCTAssertFalse(StoryLibrary.isUsable(.empty))
+        let blank = try JSONDecoder().decode(JSONValue.self, from: Data("{}".utf8))
+        XCTAssertFalse(StoryLibrary.isUsable(StoryCatalog(raw: blank)))
+        XCTAssertTrue(StoryLibrary.isUsable(StoryCatalog(raw: try load().catalog)))
+    }
+
     /// 이름만 같은 다른 도시(마드리드 스페인 광장·세고비아 알카사르)에는 붙지 않는다.
     func testSpotMatchingMatchesTheWeb() throws {
         let fixture = try load()

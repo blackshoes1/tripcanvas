@@ -9169,3 +9169,88 @@ test('With J 이야기: 카탈로그가 없거나 비어 있으면 아무 버튼
     assert.equal(w.document.querySelectorAll('.story').length, 0);
   } finally { w.close(); }
 });
+
+test('저장소: 여행 하나가 한도를 넘겨도 다음 실행에서 다른 여행을 잃지 않는다', async () => {
+  const lib = require('../lib.js');
+  const ok = { id: 'keep', name: '멀쩡한 여행', start: '2026-10-01', days: [{ spots: [{ name: 'A' }] }] };
+  const long = { id: 'long', name: '긴 메모 여행', start: '2026-10-02', days: [{ note: '가'.repeat(lib.TC_LIMITS.stringChars + 5), spots: [] }] };
+  const raw = JSON.stringify({ activeId: 'long', trips: [ok, long] });
+  const w = boot('http://localhost/', { tripcanvas_v1: raw });
+  const ids = w.eval('store.trips.map(t=>t.id)');
+  assert.deepEqual([...ids], ['keep', 'long'], '두 여행이 모두 남는다 — 전에는 샘플 하나로 덮였다');
+  assert.equal(w.eval('store.activeId'), 'long');
+  assert.equal(w.eval('store.trips[1].days[0].note.length'), lib.TC_LIMITS.stringChars);
+  // 고쳐 읽은 모양으로 다시 써서 다음 실행은 깨끗하다
+  assert.equal(lib.parseStorePayload(w.localStorage.getItem('tripcanvas_v1')).ok, true);
+  // 원문은 복구본으로 남고, 무슨 일이 있었는지 말하며 내려받을 길을 준다
+  assert.equal(w.localStorage.getItem('tripcanvas_rejected_backup_v1'), raw);
+  await new Promise(r => setTimeout(r, 700));
+  const toast = w.document.getElementById('toast');
+  assert.match(toast.textContent, /긴 메모 여행.*까지만 남겼어요/);
+  assert.ok([...toast.querySelectorAll('.toastAct')].some(b => b.textContent === '원문 내려받기'));
+  w.close();
+});
+
+test('저장소: 글 입력칸은 포커스될 때 저장 한도만큼 길이 제한이 걸리고, 여행 수 한도에서는 새 여행을 만들지 않는다', () => {
+  const lib = require('../lib.js');
+  const w = boot();
+  const note = w.document.getElementById('dayNote');
+  note.dispatchEvent(new w.FocusEvent('focusin', { bubbles: true }));
+  assert.equal(note.maxLength, lib.TC_LIMITS.stringChars);
+  const body = w.document.getElementById('noteBodyInput');
+  body.dispatchEvent(new w.FocusEvent('focusin', { bubbles: true }));
+  assert.equal(body.maxLength, 4000, '더 좁게 정한 칸은 그대로');
+  const paste = w.document.getElementById('pasteText');
+  paste.dispatchEvent(new w.FocusEvent('focusin', { bubbles: true }));
+  assert.equal(paste.maxLength, -1, '붙여넣을 일정 원문은 제한하지 않는다');
+  w.eval(`while(store.trips.length<TC_LIMITS.trips) store.trips.push({id:'x'+store.trips.length,name:'n',days:[{spots:[]}]});`);
+  w.document.getElementById('ntName').value = '넘치는 여행';
+  w.document.getElementById('ntStart').value = '2026-11-01';
+  w.document.getElementById('ntRun').onclick();
+  assert.equal(w.eval('store.trips.length'), lib.TC_LIMITS.trips);
+  assert.match(w.document.getElementById('toast').textContent, /개까지 저장돼요/);
+  w.close();
+});
+
+test('후보 넣기: 날짜 목록이 떠 있는 사이 여행 문서가 갈려도(일행의 변경 도착) 장소는 지금 문서에 들어간다', { skip: noJsdom }, async () => {
+  const { w } = candidateScene(() => ({ data: true, error: null }));
+  try {
+    await w.eval(`scheduleCandidate({id:7,title:'카사 바트요'})`);
+    // pullTrip이 하는 일 — store의 여행 객체를 원격본으로 통째로 바꾼다
+    w.eval(`store.trips[0]=JSON.parse(JSON.stringify(store.trips[0])); store.trips[0].days[0].spots.push({name:'일행이 넣은 곳'});`);
+    pickDayOption(w, 2); await tickAsync();
+    assert.deepEqual(uxSpotNames(w, 1), ['카사 바트요'], '전에는 옛 객체에 들어가 버려지고 후보만 넣음으로 표시됐다');
+    assert.deepEqual(uxSpotNames(w, 0), ['기존', '일행이 넣은 곳'], '일행의 변경도 그대로다');
+    // 그 사이 고른 날이 없어졌으면 넣지 않고 그렇게 말한다 — 후보 표시도 하지 않는다
+    await w.eval(`scheduleCandidate({id:8,title:'몬주익'})`);
+    w.eval(`store.trips[0]=JSON.parse(JSON.stringify(store.trips[0])); store.trips[0].days.pop();`);
+    pickDayOption(w, 2); await tickAsync();
+    assert.match(uxToastText(w), /일정이 바뀌었어요/);
+    assert.equal(w.eval(`JSON.stringify(store.trips[0]).includes('몬주익')`), false);
+  } finally { w.close(); }
+});
+
+test('이야기: 늦게 끝난 다운로드가 그 뒤에 고른 트랙이나 정지를 덮지 않는다', { skip: noJsdom }, async () => {
+  const w = boot();
+  try {
+    w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
+    w.HTMLMediaElement.prototype.pause = function () {};
+    w.HTMLMediaElement.prototype.load = function () {};
+    w.URL.createObjectURL = () => 'blob:test'; w.URL.revokeObjectURL = () => {};
+    w.eval(`window.__res={}; storyBlob=(t)=>new Promise(r=>{ window.__res[t.id]=()=>r(new Blob(['x'])); });
+      renderStoryTracks=()=>{}; renderStorySave=()=>{};
+      window.__st={textContent:''}; window.__p={id:'p',name:'장소',tracks:[]};
+      window.__a={id:'a',title:'A'}; window.__b={id:'b',title:'B'};
+      playStoryTrack(__p,__a,__st); playStoryTrack(__p,__b,__st);`);
+    w.eval(`__res.b()`); await tickAsync();
+    assert.equal(w.eval(`storyNow&&storyNow.track.id`), 'b');
+    w.eval(`__res.a()`); await tickAsync();
+    assert.equal(w.eval(`storyNow&&storyNow.track.id`), 'b', '먼저 누른 A가 늦게 받아져도 듣던 B를 가로채지 않는다');
+    assert.match(w.eval(`__st.textContent`), /B/);
+    // 불러오는 중에 멈추면 받아진 뒤에도 재생이 시작되지 않는다
+    w.eval(`playStoryTrack(__p,__a,__st); stopStory();`);
+    w.eval(`__res.a()`); await tickAsync();
+    assert.equal(w.eval(`storyNow`), null);
+    assert.equal(w.document.getElementById('storyBar').hidden, true);
+  } finally { w.close(); }
+});

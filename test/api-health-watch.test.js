@@ -261,3 +261,28 @@ test('감시: 저장이 죽었으면 배포 정체는 말하지 않는다 — �
   assert.equal(out.json.degraded, false);
   assert.deepEqual(out.json.degradedReasons, []);
 });
+
+test('health-watch: 30초 안의 되풀이 호출은 NAS·GitHub을 다시 찌르지 않는다 — 지나면 다시 점검한다', async () => {
+  let clock = 1_000_000;
+  let calls = 0;
+  const fetchImpl = async (url) => {
+    calls += 1;
+    if (String(url).includes('/api/health')) return { status: 200, ok: true, json: async () => HEALTHY_BODY };
+    if (String(url).includes('api.github.com')) return { status: 404, ok: false, json: async () => ({}) };
+    return { status: 401, ok: false, json: async () => ({}) };
+  };
+  const https = { request() { const l = {}; queueMicrotask(() => l.upgrade && l.upgrade()); return { on(e, fn) { l[e] = fn; return this; }, end() {}, destroy() {} }; } };
+  const handler = createHandler({ env: { TC_WATCH_BASE: 'https://nas.test', TC_WATCH_REPO: '' }, fetchImpl, https, now: () => clock });
+  const first = await invoke(handler);
+  const after = calls;
+  assert.equal(first.json.cached, undefined);
+  const again = await invoke(handler);
+  assert.equal(again.json.cached, true);
+  assert.equal(again.status, first.status);
+  assert.equal(again.json.checkedAt, first.json.checkedAt, '언제 점검한 답인지 그대로 말한다');
+  assert.equal(calls, after, '다시 찌르지 않는다');
+  assert.equal(again.headers['Cache-Control'], 'no-store');
+  clock += 30_001;
+  assert.equal((await invoke(handler)).json.cached, undefined);
+  assert.ok(calls > after);
+});

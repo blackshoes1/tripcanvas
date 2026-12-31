@@ -294,8 +294,13 @@
     const scheduled=live? (inProgress||future[0]||null) : (remaining[0]||null);
     // 실제 위치와 구역 관측만 도착 근거다. 일정에서 추정한 currentLocation은 사용하지 않는다.
     const observedLocation=locOf(o.currentLocation);
+    // 아직 시작하지 않은 앞 일정이 남아 있으면 뒤 일정의 자리에 있어도 그곳에 '도착한' 것이 아니다(2026-12-28).
+    // 그날 마지막 장소로 숙소를 넣은 날 아침에 그 숙소에서 열면 '숙소에 머무는 중 · 다음 없음'이 되고, 그 사이 일정이
+    // 다음·출발 안내·일정 조정(늦음 경고 포함)에서 통째로 빠졌다. 앞 일정이 시작 시각을 지났으면(진행 중·지나옴)
+    // 다음 장소에 일찍 닿은 것이라 그대로 도착이다.
+    const unstartedBefore=(/**@type{TripItem}*/it)=>remaining.some(y=>y!==it && y.depart>=nowMin && y.depart<it.depart);
     const stayCandidates=live? remaining.filter(it=>it.location
-      && (!it.spot.choice || it.spot.choice.state!=='PENDING')) : [];
+      && (!it.spot.choice || it.spot.choice.state!=='PENDING') && !unstartedBefore(it)) : [];
     const currentStay=(observedLocation
       ? stayCandidates.filter(it=>LIB.haversine(observedLocation,it.location)<=0.1).sort((a,b)=>
         LIB.haversine(observedLocation,a.location)-LIB.haversine(observedLocation,b.location)

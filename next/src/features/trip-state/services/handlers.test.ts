@@ -514,6 +514,23 @@ describe('resolveClock', () => {
     expect(resolveClock(trip, 0, new URL('http://x/'), NOW)).toEqual({ todayISO: '2026-09-01', nowMinutes: 13 * 60 });
   });
 
+  it('일자를 지정하지 않으면 첫 날이 아니라 오늘 일자의 시간대로 시계를 푼다', () => {
+    // 2026-12-28 검토: 워커·travel-state는 첫 날 시간대, 도착 접수는 목표 일자 시간대로 시계를 풀어
+    // 시간대가 바뀌는 여행에서 도착 인식이 조용히 무효가 되고 잠금화면의 '다음'이 몇 시간 어긋났다.
+    const trip: TripDoc = { start: '2026-08-31', days: [
+      { timeZone: 'Asia/Seoul', spots: [] }, { timeZone: 'Europe/Madrid', spots: [] }] };
+    const madrid = { todayISO: '2026-09-01', nowMinutes: 6 * 60 };
+    expect(resolveClock(trip, null, new URL('http://x/'), NOW)).toEqual(madrid);
+    // 오늘 일자를 직접 준 것(도착 접수)과 같은 시계다
+    expect(resolveClock(trip, 1, new URL('http://x/'), NOW)).toEqual(madrid);
+    // 여행 기간 밖이면 예전처럼 첫 날 시간대다
+    const before: TripDoc = { ...trip, start: '2026-10-01' };
+    expect(resolveClock(before, null, new URL('http://x/'), NOW)).toEqual({ todayISO: '2026-09-01', nowMinutes: 13 * 60 });
+    // 기기가 날짜를 주면 그 날짜의 일자로 시간대를 고른다
+    expect(resolveClock(trip, null, new URL('http://x/?date=2026-08-31'), NOW))
+      .toEqual({ todayISO: '2026-08-31', nowMinutes: 13 * 60 });
+  });
+
   it('시간대가 없으면 UTC로 떨어지고 깨지지 않는다', () => {
     const utc = resolveClock({ days: [{ spots: [] }] }, 0, new URL('http://x/'), NOW);
     expect(utc).toEqual({ todayISO: '2026-09-01', nowMinutes: 4 * 60 });
@@ -1182,6 +1199,17 @@ describe('구간 캐시 — 읽기는 응답 전, 채우기는 응답 뒤', () =
     const body = (await (await handlers.today(new Request('https://x/y?day=0', auth()), 'trip-1')).json()) as TodayResponse;
     expect(body.travelTimeSource).toBe('ROUTED');
     expect(filled).toEqual([body.day.index]);
+  });
+
+  it('travel-state도 같은 캐시로 계산한다 — 서버 워커와 잠금화면 내용이 갈리지 않게', async () => {
+    // 2026-12-28 검토: 이 라우트만 캐시 없이 직선 추정이라, 같은 문서·같은 시각에 워커(도로)와 stateVersion이 번갈아 바뀌었다
+    const { handlers, read, waited, filled } = withLegs({ [lib.legKey(P(40.40), P(40.41), 'car')]: { sec: 1200, m: 9000, path: 'enc' } });
+    const body = (await (await handlers.travelState(new Request('https://x/y?day=0', auth()), 'trip-1')).json()) as TravelStateResponse;
+    expect(read).toEqual([0]);
+    expect(body.today.travelTimeSource).toBe('ROUTED');
+    // 여행 중 연속 호출이다 — 이미 조회된 것만 읽는다. 기다리면(대기 > 0) 읽기가 유료 조회를 일으키고 호출마다 지연이 붙는다
+    expect(waited).toEqual([0]);
+    expect(filled).toEqual([]);
   });
 
   it('캐시를 읽다 실패해도 답은 나간다 — 추정으로 떨어질 뿐이다', async () => {

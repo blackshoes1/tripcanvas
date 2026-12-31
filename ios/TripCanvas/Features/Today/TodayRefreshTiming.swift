@@ -2,6 +2,17 @@ import Foundation
 
 /// 서버가 준 경계 시각에 한 번 다시 묻는다. 활동 선택·상태 판정은 서버에 남긴다.
 enum TodayRefreshTiming {
+    /// 이미 지난 경계로 다시 물을 때의 최소 간격.
+    static let overdueGap: TimeInterval = 15
+
+    /// 다음 경계까지 기다릴 시간. 경계가 **기기 시계로 이미 지났으면** 바로 묻지 않고 `overdueGap`만큼 쉰다 —
+    /// 기기 시계가 서버보다 빠르면 서버는 아직 경계 전이라 같은 경계를 다시 돌려주고, 그 경계는 기기에서 이미 과거라
+    /// 대기가 0이 되어 서버가 경계를 지날 때까지 쉬지 않고 물었다(2026-12-28 검토). 아직 오지 않은 경계는 그대로 맞춘다.
+    static func delay(until boundary: Date, now: Date = Date()) -> TimeInterval {
+        let remaining = boundary.timeIntervalSince(now)
+        return remaining > 0 ? remaining + 0.5 : overdueGap
+    }
+
     static func nextBoundary(for today: TodayResponse) -> Date? {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

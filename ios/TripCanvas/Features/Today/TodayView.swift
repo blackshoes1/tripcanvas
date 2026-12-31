@@ -263,7 +263,7 @@ struct TodayView: View {
         .task(id: scheduleRefreshKey) {
             guard scheduleRefreshKey != nil, let today = model.today,
                   let boundary = TodayRefreshTiming.nextBoundary(for: today) else { return }
-            do { try await Task.sleep(for: .seconds(max(0, boundary.timeIntervalSinceNow + 0.5))) } catch { return }
+            do { try await Task.sleep(for: .seconds(TodayRefreshTiming.delay(until: boundary))) } catch { return }
             guard !Task.isCancelled else { return }
             // 새 응답으로 대기 작업이 교체돼도 잠금화면 반영까지 마친다.
             Task { await refreshToday(reason: .foreground) }

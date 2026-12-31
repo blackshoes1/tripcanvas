@@ -200,7 +200,9 @@ final class LiveActivityController: LiveActivityControlling {
 
     func sync(_ response: TravelStateResponse, changed: Bool) async {
         if response.liveActivity.shouldEnd == true {
-            await end()
+            // 일정이 끝나 서버가 닫으라고 한 것이지 사람이 안내를 끈 것이 아니다 — 접어 둔 '실시간 현황이 꺼져 있어요'를
+            // 되살리지 않는다. 전에는 그날 일정을 마친 뒤 앱에 돌아올 때마다 그 띠가 다시 떴다(2026-12-28 검토).
+            await end(resetNotice: false)
             return
         }
         #if canImport(ActivityKit)
@@ -282,14 +284,17 @@ final class LiveActivityController: LiveActivityControlling {
         #endif
     }
 
-    func end() async {
+    func end() async { await end(resetNotice: true) }
+
+    /// - Parameter resetNotice: 사람이 여행 중 안내를 끈 경우에만 접어 둔 안내 표시를 지운다.
+    private func end(resetNotice: Bool) async {
         generation += 1
         lastError = nil
         stopRemoteObservation()
         pushRegistration?.reset()
         // 안내를 껐다 — 다시 켜졌다고 되살릴 것도, 접어 둔 안내도 없다.
         restartWhenActive = false
-        setNoticeDismissed(false)
+        if resetNotice { setNoticeDismissed(false) }
         #if canImport(ActivityKit)
         let running = Activity<TripCanvasActivityAttributes>.activities
         activity = nil

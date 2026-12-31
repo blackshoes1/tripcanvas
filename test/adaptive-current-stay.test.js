@@ -68,3 +68,46 @@ test('추정 시각만 있는 다음 장소는 출발 표시로 전환해도 늦
   assert.doesNotMatch(focus.departure.text, /늦|지연/);
   assert.match(focus.departure.text, /도착/);
 });
+
+// 2026-12-28 검토: 마지막 장소로 숙소를 넣은 날 아침에 그 숙소에서 열면 '숙소에 머무는 중 · 다음 없음'이 되고
+// 그 사이 일정이 다음·출발 안내·일정 조정에서 통째로 빠졌다. 있는 곳이 뒤 일정의 자리여도, 아직 시작하지 않은
+// 앞 일정이 남아 있으면 그곳에 '도착한' 것이 아니다.
+function hotelDay(nowMin, opts = {}) {
+  const hotel = { lat: 40.4, lng: -3.7 };
+  const trip = { id: 'hotel', start: '2026-10-31', days: [{ startAt: '09:00', spots: [
+    { name: '미술관', at: '10:00', stayMin: 90, lat: 40.45, lng: -3.7 },
+    { name: '점심', bookAt: '13:00', stayMin: 60, lat: 40.5, lng: -3.7 },
+    { name: '호텔', at: '20:00', stayMin: 0, stay: true, cat: 'hotel', ...hotel }
+  ] }] };
+  return adapt.buildTripState(trip, { todayISO: '2026-10-31', nowMin,
+    timeline: lib.computeTimeline(trip.days[0], { legMin: () => 30 }), ...opts });
+}
+
+test('아침에 숙소(그날 마지막 장소와 같은 자리)에 있어도 앞 일정을 건너뛰지 않는다', () => {
+  for (const opts of [{ currentLocation: { lat: 40.4, lng: -3.7 } }, { arrivedActivityId: 'd0s2' }]) {
+    const s = hotelDay(480, opts);
+    assert.equal(s.currentStay, null);
+    assert.equal(s.arrivedActivityId, null);
+    assert.equal(s.nextItem.id, 'd0s0', '다음은 여전히 첫 일정이다');
+    const replan = adapt.generateReplan(s, { legMin: () => 30 });
+    assert.deepEqual(replan.before.length, 3, '일정 조정이 남은 세 곳을 모두 본다');
+  }
+});
+
+test('늦장을 부려 예약에 늦게 되면 숙소에 있어도 늦음을 말한다', () => {
+  // 12:50 — 미술관은 시각상 지났고 점심 13:00 예약까지 이동 30분이 남았다
+  const s = hotelDay(770, { currentLocation: { lat: 40.4, lng: -3.7 } });
+  assert.equal(s.arrivedActivityId, null);
+  assert.equal(s.nextItem.id, 'd0s1');
+  assert.ok(adapt.generateReplan(s, { legMin: () => 30 }).lateBy > 0);
+});
+
+test('앞 일정이 이미 시작된 뒤 다음 장소에 일찍 닿은 것은 그대로 도착이다', () => {
+  // 10:30 — 미술관(10:00~11:30)이 진행 중인 시각에 이미 점심 자리에 있다
+  const s = hotelDay(630, { currentLocation: { lat: 40.5, lng: -3.7 } });
+  assert.equal(s.currentStay?.id, 'd0s1');
+  assert.equal(s.arrivedActivityId, 'd0s1');
+  // 저녁에 숙소에 돌아온 것도 도착이다(앞 일정이 모두 시작 시각을 지났다)
+  const night = hotelDay(1190, { currentLocation: { lat: 40.4, lng: -3.7 } });
+  assert.equal(night.currentStay?.id, 'd0s2');
+});

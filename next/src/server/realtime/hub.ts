@@ -25,6 +25,11 @@ export interface RealtimeHubOptions {
   verifier: TokenVerifier;
   /** 볼 수 있는 여행의 DB 행 ID. client_id가 다른 사용자의 여행과 겹쳐도 구독을 섞지 않는다. */
   readableTripId(userId: string, clientId: string): Promise<string | null>;
+  /**
+   * 자체 Auth 세션이 아직 살아 있는가(로그아웃·비밀번호 재설정으로 지워지지 않았는가). 없으면 묻지 않는다.
+   * 열린 소켓은 인증 때의 만료 시각만 들고 있어, 세션을 폐기해도 그 시각까지 신호를 계속 받았다(2026-12-28 검토).
+   */
+  sessionAlive?(sessionId: string): Promise<boolean>;
   authTimeoutMs: number;
   heartbeatMs: number;
   now?: () => number;
@@ -154,6 +159,14 @@ export function createRealtimeHub(opts: RealtimeHubOptions) {
         const ctx = conn.ctx;
         if (!ctx || conn.trips.get(event.clientId) !== event.tripId) return;
         if (ctx.expiresAt != null && now() >= ctx.expiresAt * 1000) { drop(conn, CLOSE.EXPIRED, 'token expired'); return; }
+        // 세션이 폐기됐으면 끊는다 — API는 그 토큰을 이미 401로 막는다. 확인하지 못하면 보내지 않을 뿐 끊지는 않는다.
+        if (opts.sessionAlive && ctx.tokenSource === 'tripcanvas' && ctx.sessionId) {
+          let alive: boolean | null = null;
+          try { alive = await opts.sessionAlive(ctx.sessionId); } catch (e) { log('세션 확인 실패', e); }
+          if (!conns.has(conn) || conn.ctx !== ctx) return;
+          if (alive === false) { drop(conn, CLOSE.EXPIRED, 'session revoked'); return; }
+          if (alive === null) return;
+        }
         let recordId: string | null = null;
         try { recordId = await opts.readableTripId(ctx.userId, event.clientId); } catch (e) { log('멤버십 확인 실패', e); }
         if (!conns.has(conn) || conn.ctx !== ctx || conn.trips.get(event.clientId) !== event.tripId) return;

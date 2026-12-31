@@ -29,6 +29,16 @@ function toMemberRow(r: typeof tripMembers.$inferSelect): MemberRow {
   return { id: Number(r.id), tripId: r.tripId, userId: r.userId, role: r.role as MemberRole, status: r.status as MemberStatus, displayName: r.displayName, updatedAt: r.updatedAt.toISOString() };
 }
 
+/**
+ * 아래 세 조회는 SQL 본문에 id를 글자로 끼워 넣는다(`sql.raw`). 값이 UUID 모양일 때만 넣는다 — 지금은 검증기가 UUID만
+ * 돌려주지만, 다른 검증기를 꽂는 순간 그 문자열이 그대로 SQL이 된다(2026-12-28 검토). 아니면 조회하지 않고 던진다.
+ */
+const UUID_LITERAL = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function uuidLiteral(value: string): string {
+  if (typeof value !== 'string' || !UUID_LITERAL.test(value)) throw new Error('uuid가 아닌 값은 조회에 쓸 수 없다');
+  return value;
+}
+
 export class PgCollabRepository implements CollabRepository {
   constructor(private readonly db: Db) {}
 
@@ -210,7 +220,7 @@ export class PgCollabRepository implements CollabRepository {
         from trip_candidates c
        where c.trip_id = $trip
        order by c.created_at desc, c.id desc`
-      .replaceAll('$viewer', `'${viewerId}'::uuid`).replaceAll('$trip', `'${tripId}'::uuid`));
+      .replaceAll('$viewer', `'${uuidLiteral(viewerId)}'::uuid`).replaceAll('$trip', `'${uuidLiteral(tripId)}'::uuid`));
     const { rows } = (await this.db.execute(q)) as Rows;
     return rows.map((r) => ({
       id: num(r.id), title: String(r.title), place_id: (r.place_id as string | null) ?? null, lat: r.lat == null ? null : Number(r.lat),
@@ -299,7 +309,7 @@ export class PgCollabRepository implements CollabRepository {
     const q = sql.raw(`
       select cm.id, cm.body, ${label('cm.trip_id', 'cm.user_id')} as author_label, (cm.user_id = $viewer) as mine, cm.created_at
         from trip_comments cm where cm.candidate_id = $cand order by cm.created_at, cm.id`
-      .replaceAll('$viewer', `'${viewerId}'::uuid`).replaceAll('$cand', String(Number(candidateId))));
+      .replaceAll('$viewer', `'${uuidLiteral(viewerId)}'::uuid`).replaceAll('$cand', String(Number(candidateId))));
     const { rows } = (await this.db.execute(q)) as Rows;
     return rows.map((r) => ({ id: num(r.id), body: String(r.body), author_label: String(r.author_label ?? '멤버'), mine: !!r.mine, created_at: iso(r.created_at) }));
   }
@@ -334,7 +344,7 @@ export class PgCollabRepository implements CollabRepository {
                   then coalesce(${label('a.trip_id', "(a.subject->>'member_id')::uuid")}, '멤버') end as member_label,
              a.subject, a.created_at
         from trip_activity a where a.trip_id = $trip order by a.id desc limit ${n}`
-      .replaceAll('$viewer', `'${viewerId}'::uuid`).replaceAll('$trip', `'${tripId}'::uuid`));
+      .replaceAll('$viewer', `'${uuidLiteral(viewerId)}'::uuid`).replaceAll('$trip', `'${uuidLiteral(tripId)}'::uuid`));
     const { rows } = (await this.db.execute(q)) as Rows;
     return rows.map((r) => ({
       id: num(r.id), kind: String(r.kind), actor_label: String(r.actor_label ?? '멤버'), mine: !!r.mine,

@@ -188,6 +188,31 @@ describe('구독과 권한', () => {
     expect(hub.stats().subscriptions).toBe(0);
   });
 
+  it('세션이 폐기되면(로그아웃·비밀번호 재설정) 다음 방송에서 끊는다 — 확인하지 못하면 보내지 않을 뿐이다', async () => {
+    const sessions = new Map<string, boolean | Error>([['s-1', true]]);
+    const hub = createRealtimeHub({
+      verifier: { async verify() { return { ...ctxOf('u-a'), sessionId: 's-1', tokenSource: 'tripcanvas' }; } },
+      readableTripId, authTimeoutMs: 5_000, heartbeatMs: 30_000, now: () => 1_000_000,
+      sessionAlive: async (id) => { const v = sessions.get(id); if (v instanceof Error) throw v; return v === true; }
+    });
+    const s = fakeSocket();
+    const conn = hub.connect(s.socket);
+    await conn.receive(JSON.stringify({ type: 'AUTH', token: 'tok-a' }));
+    await conn.receive(JSON.stringify({ type: 'SUBSCRIBE', tripId: 'trip1' }));
+    await hub.publish(evt('REACTION', 'u-z'));
+    expect(s.types().filter((t) => t === 'ACTIVITY')).toHaveLength(1);
+
+    sessions.set('s-1', new Error('DB 안 됨'));
+    await hub.publish(evt('REACTION', 'u-z', 2));
+    expect(s.types().filter((t) => t === 'ACTIVITY')).toHaveLength(1);
+    expect(s.closed).toHaveLength(0);
+
+    sessions.set('s-1', false);
+    await hub.publish(evt('REACTION', 'u-z', 3));
+    expect(s.types().filter((t) => t === 'ACTIVITY')).toHaveLength(1);
+    expect(s.closed[0].code).toBe(4440);
+  });
+
   it('멤버가 아닌 여행은 구독되지 않는다 — 방송도 오지 않는다', async () => {
     const { hub } = setup();
     const s = fakeSocket();
