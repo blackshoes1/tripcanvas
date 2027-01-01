@@ -8386,6 +8386,33 @@ test('통합(A-3): 항공편은 항공 예약의 구간이고 그날 일정에 �
   }finally{ w.close(); }
 });
 
+test('통합: 첫날이 공항 도착이면 항공 예약 저장이 그날 시작 시각을 도착 시각으로 맞춘다 — 도착이 그대로면 고친 시각을 둔다', { skip: noJsdom }, () => {
+  const w=boot();
+  try{
+    withTrip(w, `[{mode:'flight',startAt:'09:00',spots:[]},{mode:'transit',startAt:'09:00',spots:[]}]`);
+    w.eval('render()');
+    const el=(id)=>w.document.getElementById(id);
+    const seg=(i,k,v)=>{ w.document.querySelectorAll('#bkSegments .segRow')[i].querySelector(k).value=v; };
+    w.eval(`openBookingModal(null); document.getElementById('bkType').value='FLIGHT'; toggleBkFields();`);
+    el('bkTitle').value='대한항공';
+    seg(0,'.segDate',w.eval('trip().start')); seg(0,'.segDep','ICN'); seg(0,'.segArr','MAD'); seg(0,'.segArrAt','18:40');
+    el('bkSave').click();
+    assert.equal(w.eval('trip().days[0].startAt'), '18:40', '첫날 시작 = 도착 시각');
+    assert.equal(w.eval('trip().days[1].startAt'), '09:00', '다른 날은 그대로');
+    assert.match(el('toast').textContent, /18:40/, '바꿨다고 말한다');
+    // 사람이 시작 시각을 고친 뒤 예약 이름만 고치면(도착 그대로) 되돌리지 않는다
+    w.eval(`commit(()=>{ trip().days[0].startAt='19:30'; }); openBookingModal(trip().bookings[0].id);`);
+    el('bkTitle').value='대한항공 KE913';
+    el('bkSave').click();
+    assert.equal(w.eval('trip().days[0].startAt'), '19:30');
+    // 도착 시각을 바꾸면 다시 맞춘다
+    w.eval('openBookingModal(trip().bookings[0].id)');
+    seg(0,'.segArrAt','20:05');
+    el('bkSave').click();
+    assert.equal(w.eval('trip().days[0].startAt'), '20:05');
+  }finally{ w.close(); }
+});
+
 // ── 비용 입력 정리 묶음 B(2026-10-04) ──
 test('통합(B-1): 예약은 한 묶음이다 — 요건·완료·시각·인원·링크·메모가 \'예약·입장\' 안에 있고 저장 필드는 그대로', { skip: noJsdom }, () => {
   const w=boot();

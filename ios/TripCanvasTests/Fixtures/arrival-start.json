@@ -1,0 +1,282 @@
+{
+  "arrivalStart": [
+    {
+      "name": "항공편 없음",
+      "trip": {
+        "name": "여행",
+        "start": "2026-10-25",
+        "days": [
+          {
+            "title": "도착",
+            "startAt": "09:00",
+            "spots": []
+          },
+          {
+            "title": "둘째 날",
+            "spots": []
+          }
+        ]
+      },
+      "before": "",
+      "arrival": "",
+      "applied": "",
+      "startAt": "09:00"
+    },
+    {
+      "name": "첫날 도착",
+      "trip": {
+        "name": "여행",
+        "start": "2026-10-25",
+        "days": [
+          {
+            "title": "도착",
+            "startAt": "09:00",
+            "spots": []
+          },
+          {
+            "title": "둘째 날",
+            "spots": []
+          }
+        ],
+        "bookings": [
+          {
+            "id": "bk_flight1",
+            "type": "flight",
+            "title": "항공",
+            "price": null,
+            "segments": [
+              {
+                "date": "2026-10-25",
+                "dep": "ICN",
+                "arr": "MAD",
+                "arrAt": "07:00"
+              }
+            ]
+          }
+        ]
+      },
+      "before": "",
+      "arrival": "07:00",
+      "applied": "07:00",
+      "startAt": "07:00"
+    },
+    {
+      "name": "환승은 마지막 도착",
+      "trip": {
+        "name": "여행",
+        "start": "2026-10-25",
+        "days": [
+          {
+            "title": "도착",
+            "startAt": "09:00",
+            "spots": []
+          },
+          {
+            "title": "둘째 날",
+            "spots": []
+          }
+        ],
+        "bookings": [
+          {
+            "id": "bk_flight1",
+            "type": "flight",
+            "title": "항공",
+            "price": null,
+            "segments": [
+              {
+                "date": "2026-10-25",
+                "dep": "ICN",
+                "arr": "CDG",
+                "depAt": "9:05",
+                "arrAt": "14:10"
+              },
+              {
+                "date": "2026-10-25",
+                "dep": "CDG",
+                "arr": "MAD",
+                "depAt": "16:00",
+                "arrAt": "18:05"
+              }
+            ]
+          }
+        ]
+      },
+      "before": "",
+      "arrival": "18:05",
+      "applied": "18:05",
+      "startAt": "18:05"
+    },
+    {
+      "name": "다음 날 도착은 세지 않는다",
+      "trip": {
+        "name": "여행",
+        "start": "2026-10-25",
+        "days": [
+          {
+            "title": "도착",
+            "startAt": "09:00",
+            "spots": []
+          },
+          {
+            "title": "둘째 날",
+            "spots": []
+          }
+        ],
+        "bookings": [
+          {
+            "id": "bk_flight1",
+            "type": "flight",
+            "title": "항공",
+            "price": null,
+            "segments": [
+              {
+                "date": "2026-10-25",
+                "dep": "ICN",
+                "arr": "MAD",
+                "depAt": "23:30",
+                "arrAt": "06:10"
+              }
+            ]
+          }
+        ]
+      },
+      "before": "",
+      "arrival": "",
+      "applied": "",
+      "startAt": "09:00"
+    },
+    {
+      "name": "둘째 날 항공편은 첫날이 아니다",
+      "trip": {
+        "name": "여행",
+        "start": "2026-10-25",
+        "days": [
+          {
+            "title": "도착",
+            "startAt": "09:00",
+            "spots": []
+          },
+          {
+            "title": "둘째 날",
+            "spots": []
+          }
+        ],
+        "bookings": [
+          {
+            "id": "bk_flight1",
+            "type": "flight",
+            "title": "항공",
+            "price": null,
+            "segments": [
+              {
+                "date": "2026-10-26",
+                "dep": "MAD",
+                "arr": "SVQ",
+                "arrAt": "09:00"
+              }
+            ]
+          }
+        ]
+      },
+      "before": "",
+      "arrival": "",
+      "applied": "",
+      "startAt": "09:00"
+    },
+    {
+      "name": "도착 시각이 그대로면 시작 시각을 두다",
+      "trip": {
+        "name": "여행",
+        "start": "2026-10-25",
+        "days": [
+          {
+            "title": "도착",
+            "startAt": "09:00",
+            "spots": []
+          },
+          {
+            "title": "둘째 날",
+            "spots": []
+          }
+        ],
+        "bookings": [
+          {
+            "id": "bk_flight1",
+            "type": "flight",
+            "title": "항공",
+            "price": null,
+            "segments": [
+              {
+                "date": "2026-10-25",
+                "dep": "ICN",
+                "arr": "MAD",
+                "arrAt": "07:00"
+              }
+            ]
+          }
+        ]
+      },
+      "before": "07:00",
+      "arrival": "07:00",
+      "applied": "",
+      "startAt": "09:00"
+    },
+    {
+      "name": "일자의 옛 항공편",
+      "trip": {
+        "name": "여행",
+        "start": "2026-10-25",
+        "days": [
+          {
+            "title": "도착",
+            "spots": [],
+            "flight": {
+              "code": "KE913",
+              "dep": "ICN",
+              "arr": "MAD",
+              "arrAt": "18:40"
+            }
+          }
+        ]
+      },
+      "before": "",
+      "arrival": "18:40",
+      "applied": "18:40",
+      "startAt": "18:40"
+    },
+    {
+      "name": "시작일 없는 여행은 옛 항공편만",
+      "trip": {
+        "name": "여행",
+        "days": [
+          {
+            "title": "도착",
+            "spots": [],
+            "flight": {
+              "arrAt": "10:20"
+            }
+          }
+        ],
+        "bookings": [
+          {
+            "id": "bk_flight1",
+            "type": "flight",
+            "title": "항공",
+            "price": null,
+            "segments": [
+              {
+                "date": "2026-10-25",
+                "arr": "MAD",
+                "arrAt": "07:00"
+              }
+            ]
+          }
+        ]
+      },
+      "before": "",
+      "arrival": "10:20",
+      "applied": "10:20",
+      "startAt": "10:20"
+    }
+  ]
+}

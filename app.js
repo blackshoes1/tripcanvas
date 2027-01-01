@@ -5287,6 +5287,8 @@ document.getElementById('bkSave').onclick=()=>{
   if(feeText&&fee===null) return fieldError('bkFee','취소 수수료를 확인해 주세요 — 원·엔은 정수, 달러·유로·위안은 소수 둘째 자리까지');
   const paidOn=document.getElementById('bkPaidOn').value;
   const identityChanged = b.start!==(sv||undefined)||b.end!==(ev||undefined)||b.title!==title;
+  const arrivalBefore=firstDayArrivalAt(trip());
+  let arrivalStart='';
   commit(()=>{
     b.type=type;
     b.title=title;
@@ -5349,10 +5351,12 @@ document.getElementById('bkSave').onclick=()=>{
       };
       link('bkCarPickupSpot','carPickupId'); link('bkCarReturnSpot','carReturnId');
     }
+    // 첫날이 공항 도착이면 그날 시작 시각을 도착 시각으로 — 도착 시각이 이번 저장으로 달라졌을 때만(lib applyArrivalStart)
+    arrivalStart=applyArrivalStart(trip(), arrivalBefore);
   });
   document.getElementById('bookingModalBg').classList.remove('show');
   refreshPaymentLists();
-  toast(b.track&&b.type==='hotel'?'예약을 저장했어요 — 가격 추적을 시작해요':'예약을 저장했어요');
+  toast(arrivalStart? `예약을 저장했어요 — 첫날 시작 시각을 도착 시각 ${arrivalStart}에 맞췄어요` : b.track&&b.type==='hotel'?'예약을 저장했어요 — 가격 추적을 시작해요':'예약을 저장했어요');
   if(b.track) checkBookingPrice(b.id,{force:true}).then(r=>{
     if(!r||!r.ok) return;
     render();

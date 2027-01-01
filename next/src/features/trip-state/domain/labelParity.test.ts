@@ -112,4 +112,30 @@ describe('표시 규칙 복사본 — iOS 픽스처', () => {
     const tripPeople = trips.map((t) => ({ ...t, people: legacyLib.tripPeopleOf(t.trip) }));
     writeFixture('cost-defaults', { categoryOf, tripPeople });
   });
+
+  // 첫날이 공항 도착이면 항공편 저장이 그날 시작 시각을 도착 시각으로 맞춘다(2027-01-01) —
+  // 원본 `firstDayArrivalAt`·`applyArrivalStart`, 복사본 iOS `TripDocument.firstDayArrivalAt`·`applyArrivalStart(before:)`.
+  it('첫날 도착 시각과 시작 시각 맞추기', () => {
+    const flight = (segments: Record<string, unknown>[]) => ({ id: 'bk_flight1', type: 'flight', title: '항공', price: null, segments });
+    const base = (extra: Record<string, unknown>) => ({ name: '여행', start: '2026-10-25', days: [{ title: '도착', startAt: '09:00', spots: [] }, { title: '둘째 날', spots: [] }], ...extra });
+    const cases: { name: string; trip: Record<string, unknown>; before: string }[] = [
+      { name: '항공편 없음', trip: base({}), before: '' },
+      { name: '첫날 도착', trip: base({ bookings: [flight([{ date: '2026-10-25', dep: 'ICN', arr: 'MAD', arrAt: '07:00' }])] }), before: '' },
+      { name: '환승은 마지막 도착', trip: base({ bookings: [flight([{ date: '2026-10-25', dep: 'ICN', arr: 'CDG', depAt: '9:05', arrAt: '14:10' }, { date: '2026-10-25', dep: 'CDG', arr: 'MAD', depAt: '16:00', arrAt: '18:05' }])] }), before: '' },
+      { name: '다음 날 도착은 세지 않는다', trip: base({ bookings: [flight([{ date: '2026-10-25', dep: 'ICN', arr: 'MAD', depAt: '23:30', arrAt: '06:10' }])] }), before: '' },
+      { name: '둘째 날 항공편은 첫날이 아니다', trip: base({ bookings: [flight([{ date: '2026-10-26', dep: 'MAD', arr: 'SVQ', arrAt: '09:00' }])] }), before: '' },
+      { name: '도착 시각이 그대로면 시작 시각을 두다', trip: base({ bookings: [flight([{ date: '2026-10-25', dep: 'ICN', arr: 'MAD', arrAt: '07:00' }])] }), before: '07:00' },
+      { name: '일자의 옛 항공편', trip: base({ days: [{ title: '도착', spots: [], flight: { code: 'KE913', dep: 'ICN', arr: 'MAD', arrAt: '18:40' } }] }), before: '' },
+      { name: '시작일 없는 여행은 옛 항공편만', trip: { name: '여행', days: [{ title: '도착', spots: [], flight: { arrAt: '10:20' } }], bookings: [flight([{ date: '2026-10-25', arr: 'MAD', arrAt: '07:00' }])] }, before: '' }
+    ];
+    const arrivalStart = cases.map((c) => {
+      const trip = JSON.parse(JSON.stringify(c.trip));
+      const arrival = legacyLib.firstDayArrivalAt(trip);
+      const applied = legacyLib.applyArrivalStart(trip, c.before);
+      return { ...c, arrival, applied, startAt: (trip.days[0].startAt as string | undefined) ?? null };
+    });
+    expect(arrivalStart.find((c) => c.name === '환승은 마지막 도착')?.startAt).toBe('18:05');
+    expect(arrivalStart.find((c) => c.name === '도착 시각이 그대로면 시작 시각을 두다')?.startAt).toBe('09:00');
+    writeFixture('arrival-start', { arrivalStart });
+  });
 });
