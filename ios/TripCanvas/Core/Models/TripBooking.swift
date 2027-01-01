@@ -431,6 +431,8 @@ extension TripDocument {
     /// 예약을 넣거나 고친다. 연결은 **이 예약을 가리키던 것을 모두 풀고** 새로 맺는다 — 차를 받는 곳은 한 곳이다.
     mutating func upsertBooking(_ booking: TripBooking, links: BookingLinks = .empty, now: Date = Date()) {
         guard TripBooking.isValidId(booking.id) else { return }
+        let arrivalBefore = firstDayArrivalAt
+        defer { applyArrivalStart(before: arrivalBefore) }
         var saved = booking
         saved.updatedAt = ISODateText.timestamp(now)
         var all = bookings
@@ -453,6 +455,47 @@ extension TripDocument {
         case .flight:
             break
         }
+    }
+
+    /// 여행 첫날에 **도착하는** 항공편의 도착 시각(HH:MM) — 없으면 nil. `lib.js`의 `firstDayArrivalAt` 복사본이다
+    /// (`arrival-start.json` 픽스처가 대조). 환승이면 가장 늦은 도착이고, 출발보다 도착이 이르면 다음 날 도착이라 세지 않는다.
+    var firstDayArrivalAt: String? {
+        guard let first = days.first else { return nil }
+        var flights: [(dep: String?, arr: String?)] = []
+        if ISODateText.isValid(start) {
+            for booking in bookings where booking.type == .flight {
+                for segment in booking.segments where segment.date == start { flights.append((segment.depAt, segment.arrAt)) }
+            }
+        }
+        if let own = first.raw["flight"]?.objectValue { flights.append((own["depAt"]?.stringValue, own["arrAt"]?.stringValue)) }
+        var best: (text: String, minutes: Int)?
+        for flight in flights {
+            guard let text = flight.arr, let arrival = TripDocument.clockMinutes(text) else { continue }
+            if let departure = flight.dep.flatMap(TripDocument.clockMinutes), departure > arrival { continue }
+            if best == nil || arrival > best!.minutes { best = (text, arrival) }
+        }
+        return best?.text
+    }
+
+    /// 첫날이 공항 도착이면 그날 시작 시각을 도착 시각으로 맞춘다 — 도착 시각이 이번 저장으로 달라졌을 때만
+    /// (금액만 고친 저장이 사람이 고친 시작 시각을 되돌리지 않는다). `lib.js`의 `applyArrivalStart`와 같다.
+    @discardableResult
+    mutating func applyArrivalStart(before: String?) -> String? {
+        guard let at = firstDayArrivalAt, at != before, var first = days.first, first.startAt != at else { return nil }
+        first.startAt = at
+        var all = days
+        all[0] = first
+        days = all
+        return at
+    }
+
+    /// `H:MM`·`HH:MM` → 자정 기준 분. 그 밖은 nil(웹 `_hm`과 같은 모양만 받는다).
+    static func clockMinutes(_ text: String) -> Int? {
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, (1...2).contains(parts[0].count), parts[1].count == 2,
+              parts.allSatisfy({ $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }),
+              let hour = Int(parts[0]), let minute = Int(parts[1]), hour < 24, minute < 60 else { return nil }
+        return hour * 60 + minute
     }
 
     /// 예약 추적을 뺀다(실제 예약이 취소되지는 않는다). 장소에 남은 연결도 전부 푼다.

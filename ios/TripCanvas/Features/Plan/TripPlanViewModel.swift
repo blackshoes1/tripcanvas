@@ -499,7 +499,14 @@ final class TripPlanViewModel: DayPlanContext {
             return false
         }
         let isNew = document?.booking(id: booking.id) == nil
-        return await store.edit(isNew ? "예약을 추가했어요" : "예약을 저장했어요") { $0.upsertBooking(booking, links: links) }
+        // 첫날이 공항 도착이면 저장이 그날 시작 시각을 도착 시각으로 맞춘다(`upsertBooking`) — 바뀌면 그렇게 말한다.
+        var probe = document
+        let startBefore = probe?.days.first?.startAt
+        probe?.upsertBooking(booking, links: links)
+        let startAfter = probe?.days.first?.startAt
+        var message = isNew ? "예약을 추가했어요" : "예약을 저장했어요"
+        if let startAfter, startAfter != startBefore { message += " — 첫날 시작 시각을 도착 시각 \(startAfter)에 맞췄어요" }
+        return await store.edit(message) { $0.upsertBooking(booking, links: links) }
     }
 
     /// 예약 추적을 뺀다. 실제 예약이 취소되지는 않는다 — 화면이 그렇게 말한 뒤에 부른다.

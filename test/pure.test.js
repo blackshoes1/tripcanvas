@@ -2312,3 +2312,23 @@ test('AC-8: iOS가 지운 메모는 배열에서 빠지고 마지막 하나를 �
 test('AC-7 실패: 제목·본문이 모두 비어 있으면 normalizeTripNote가 null이다 (iOS updateNote가 저장 전에 막는 이유)', () => {
   assert.equal(L.normalizeTripNote({ id: 'n1', cat: 'VISA', title: '   ', body: '\n ' }), null);
 });
+
+// 첫날이 공항 도착이면 항공편 저장이 그날 시작 시각을 도착 시각으로 맞춘다(2027-01-01)
+test('firstDayArrivalAt·applyArrivalStart: 첫날 도착 시각으로 시작 시각을 맞추되 도착이 그대로면 두다', () => {
+  const mk = (segs) => ({ start: '2026-10-25', days: [{ startAt: '09:00', spots: [] }, { spots: [] }],
+    bookings: [{ id: 'f1', type: 'flight', segments: segs }] });
+  const t = mk([{ date: '2026-10-25', dep: 'ICN', arr: 'CDG', depAt: '9:05', arrAt: '14:10' }, { date: '2026-10-25', dep: 'CDG', arr: 'MAD', depAt: '16:00', arrAt: '18:05' }]);
+  assert.equal(L.firstDayArrivalAt(t), '18:05', '환승이면 마지막 도착');
+  assert.equal(L.applyArrivalStart(t, ''), '18:05');
+  assert.equal(t.days[0].startAt, '18:05');
+  t.days[0].startAt = '19:00';   // 사람이 고쳤다 — 금액만 고친 저장(도착 그대로)은 되돌리지 않는다
+  assert.equal(L.applyArrivalStart(t, '18:05'), '');
+  assert.equal(t.days[0].startAt, '19:00');
+  const overnight = mk([{ date: '2026-10-25', depAt: '23:30', arrAt: '06:10', arr: 'MAD' }]);
+  assert.equal(L.firstDayArrivalAt(overnight), '', '다음 날 도착은 첫날 도착이 아니다');
+  assert.equal(L.applyArrivalStart(overnight, ''), '');
+  assert.equal(overnight.days[0].startAt, '09:00');
+  const later = mk([{ date: '2026-10-26', arr: 'SVQ', arrAt: '09:00' }]);
+  assert.equal(L.firstDayArrivalAt(later), '', '둘째 날 항공편');
+  assert.equal(L.firstDayArrivalAt({ days: [] }), '');
+});

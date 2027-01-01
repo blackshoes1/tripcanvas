@@ -220,6 +220,10 @@ declare module '@legacy/lib.js' {
     spotPaidByBooking(spot: unknown, bookings?: unknown[]): Record<string, unknown> | null;
     /** 그 날의 항공편 — 항공 예약의 구간 + 일자의 옛 항공편, 출발 시각 순 */
     dayFlights(trip: unknown, di: number): { code: string; dep: string; arr: string; depAt: string; arrAt: string; bookingId: string | null }[];
+    /** 여행 첫날에 도착하는 항공편의 도착 시각(HH:MM) — 없으면 '' */
+    firstDayArrivalAt(trip: unknown): string;
+    /** 항공편 저장 직후: 첫날 도착 시각이 달라졌으면 그날 시작 시각을 맞춘다. 바꿨으면 그 시각, 아니면 '' */
+    applyArrivalStart(trip: unknown, before: string): string;
     normalizeFlightSegment(segment: unknown): { date: string; code: string; dep: string; arr: string; depAt?: string; arrAt?: string } | null;
     effectiveTimeZone(trip: unknown, di: number, inferred?: (string | null)[]): { timeZone: string; inferred: boolean };
     SPOT_CATS: readonly { id: string; icon: string; name: string }[];

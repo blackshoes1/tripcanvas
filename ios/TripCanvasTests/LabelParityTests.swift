@@ -123,6 +123,24 @@ final class CostDefaultsParityTests: XCTestCase {
         }
     }
 
+    /// 첫날이 공항 도착이면 항공편 저장이 그날 시작 시각을 도착 시각으로 맞춘다 — 웹 `applyArrivalStart`와 같은 답.
+    func testArrivalStartMatchesTheWeb() throws {
+        struct ArrivalFixture: Decodable {
+            struct Case: Decodable { let name: String; let trip: [String: JSONValue]; let before: String; let arrival: String; let applied: String; let startAt: String? }
+            let arrivalStart: [Case]
+        }
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "arrival-start", withExtension: "json"),
+                                "arrival-start.json 픽스처를 테스트 번들에 포함시켜야 합니다")
+        let fixture = try JSONDecoder().decode(ArrivalFixture.self, from: Data(contentsOf: url))
+        XCTAssertGreaterThan(fixture.arrivalStart.count, 0)
+        for c in fixture.arrivalStart {
+            var document = TripDocument(raw: c.trip)
+            XCTAssertEqual(document.firstDayArrivalAt ?? "", c.arrival, c.name)
+            XCTAssertEqual(document.applyArrivalStart(before: c.before.isEmpty ? nil : c.before) ?? "", c.applied, c.name)
+            XCTAssertEqual(document.days.first?.startAt, c.startAt, c.name)
+        }
+    }
+
     /// 장소 비용 편집기는 '장소 분류에 따름'이 없다 — 종류에서 고른 분류로 열고, 그대로 두면 저장하지 않는다.
     func testSpotCostEntryOpensWithDerivedKindAndOmitsItWhenUnchanged() {
         let spot = TripSpot(raw: ["name": .string("카와카미안"), "cat": .string("food"), "cost": .number(3000)])

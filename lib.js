@@ -1906,6 +1906,31 @@
     }
     return out.sort((a,b)=>(a.depAt||'99:99').localeCompare(b.depAt||'99:99'));
   }
+  /**
+   * 여행 첫날에 **도착하는** 항공편의 도착 시각(HH:MM) — 없으면 ''. 그날 항공편(`dayFlights`) 중 도착 시각이 적힌 것의
+   * 가장 늦은 값이다(환승이면 마지막 도착). 출발보다 도착이 이른 편은 다음 날 도착이라 세지 않는다.
+   * @param {any} trip @returns {string}
+   */
+  function firstDayArrivalAt(trip){
+    let at='';
+    for(const f of dayFlights(trip,0)){
+      if(!f.arrAt||(f.depAt&&parseHM(f.depAt)>parseHM(f.arrAt))) continue;
+      if(!at||parseHM(f.arrAt)>parseHM(at)) at=f.arrAt;
+    }
+    return at;
+  }
+  /**
+   * 첫날이 공항 도착이면 그날 시작 시각을 도착 시각으로 맞춘다(2027-01-01). 항공편을 저장한 **직후** 부르고, 저장 전의
+   * 도착 시각(`before` = 저장 전 `firstDayArrivalAt`)과 달라졌을 때만 바꾼다 — 금액만 고친 저장이 사람이 고친 시작 시각을
+   * 되돌리지 않게. 바꿨으면 그 시각, 아니면 ''.
+   * @param {any} trip @param {string} before @returns {string}
+   */
+  function applyArrivalStart(trip, before){
+    const at=firstDayArrivalAt(trip), day=trip&&Array.isArray(trip.days)? trip.days[0] : null;
+    if(!at||at===before||!day||day.startAt===at) return '';
+    day.startAt=at;
+    return at;
+  }
   /** 예약(가격 추적) 항목 정규화 — id가 불량하면 항목째 버린다(참조·inline onclick 안전) @param {any} b @returns {any} */
   function normalizeBooking(b){
     if(!b || typeof b!=='object' || Array.isArray(b)) return null;
@@ -2705,7 +2730,7 @@
   // 장소 검색·장소 정체성(2026-10-03) — 위 목록과 따로 둬 다른 변경과 한 줄에서 부딪히지 않게 한다
   Object.assign(TC,{placeNameMatch,searchAnchorSpot,planDistanceKm,tripCitySpelling,tripDefaultCurrency,hoursIssue,hoursLines});
   Object.assign(TC,{resolveTimeZone,inferTimeZones,effectiveTimeZone,refundableOf});   // 따로 붙인다 — 위 한 줄은 여러 작업이 함께 고치는 자리다
-  Object.assign(TC,{effectiveCostDays,spotPaidByBooking,normalizeFlightSegment,dayFlights});   // 비용 입력 정리 묶음 A(2026-10-04)
+  Object.assign(TC,{effectiveCostDays,spotPaidByBooking,normalizeFlightSegment,dayFlights,firstDayArrivalAt,applyArrivalStart});   // 비용 입력 정리 묶음 A(2026-10-04)
   Object.assign(TC,{tripPeopleOf,tripBudgetOf,tripBudgetStatus});   // 비용 입력 정리 묶음 C(2026-10-05)
   Object.assign(TC,{scheduledCostItemsOn});
   if(typeof module!=='undefined' && module.exports){ module.exports=TC; }   // Node (테스트)
