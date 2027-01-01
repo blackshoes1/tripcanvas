@@ -12,7 +12,7 @@ struct SpotRow: View {
     /// 세로 선을 이 줄 위·아래로 잇는가. 하루의 첫 줄 위와 끝 줄 아래는 비운다(선이 허공에서 시작하지 않게).
     var railTop = true
     var railBottom = true
-    /// With J 이야기가 붙는 장소인가. **표시만** 한다 — 여는 길은 길게 누르기·편집기·장소 정보다(`PlanSpotList`).
+    /// With J 이야기가 붙는 장소인가. **표시만** 한다 — 여는 길은 줄 끝 ⋯·편집기·장소 정보다(`PlanSpotList`).
     var hasStory = false
 
     /// 시간 칸 폭. 승인 시안의 왼쪽 시각 열이다 — `07:20`이 기준이고 글자 크기 설정을 따라 커진다.
@@ -135,8 +135,8 @@ struct SpotRow: View {
                     Label(text, systemImage: spot.admission.isBooked ? "checkmark.seal" : "ticket")
                         .font(.caption).foregroundStyle(spot.needsReservation ? Ink.warning : Ink.soft)
                 }
-                // ⚠️ 줄 안에 버튼을 두지 않는다 — 줄 전체를 탭 표면(`PlanSpotTapSurface`)이 덮어 눌리지 않는다.
-                //    누르면 편집기·장소 정보의 '듣기'로, 길게 누르면 바로 열린다.
+                // ⚠️ 줄 안에 버튼을 두지 않는다 — 줄 전체가 탭 판정(`PlanSpotTapSurface`) 영역이라 버튼을 누르면 편집기도 함께 열린다.
+                //    누르면 편집기·장소 정보의 '듣기'로, 줄 끝 ⋯에서 바로 연다(길게 누르기는 순서 바꾸기가 쓴다).
                 if hasStory {
                     Label("With J 이야기", systemImage: "headphones")
                         .font(.caption).foregroundStyle(Ink.accent)
